@@ -816,7 +816,13 @@
                     try { ntfyEventSource.close(); } catch (_) {}
                     ntfyEventSource = null;
                 }
-                const res = await fetch(`${ntfyUrl}/json?poll=1&since=all&t=${Date.now()}`, { cache: 'no-store' });
+                const controller = new AbortController();
+                const timer = setTimeout(() => controller.abort(), 3500);
+                const res = await fetch(`${ntfyUrl}/json?poll=1&since=all&t=${Date.now()}`, {
+                    cache: 'no-store',
+                    signal: controller.signal
+                });
+                clearTimeout(timer);
                 if (res.ok) {
                     const rawText = await res.text();
                     const lines = rawText.trim().split('\n').filter(Boolean);
@@ -838,11 +844,11 @@
                         const now = Date.now();
                         lastSavedUpdatedAt = now;
                         lastAppliedUpdatedAt = now;
-                        await fetch(ntfyUrl, {
+                        fetch(ntfyUrl, {
                             method: 'POST',
                             headers: { 'Content-Type': 'text/plain' },
                             body: JSON.stringify({ updatedAt: now, payload: JSON.stringify(state) })
-                        });
+                        }).catch(() => {});
                     }
                 }
                 try {
@@ -858,6 +864,9 @@
                                 }
                             }
                         } catch (_) {}
+                    };
+                    ntfyEventSource.onerror = () => {
+                        setCloudStatus('Chmura: LIVE (ntfy.sh — bez 2SV)', 'green');
                     };
                 } catch (_) {}
                 startCloudPolling();
