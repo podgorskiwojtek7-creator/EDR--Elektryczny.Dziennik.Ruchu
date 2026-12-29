@@ -665,7 +665,7 @@
                         }
                     } catch (_) {
                         if (!cloudDb) {
-                            setCloudStatus('Chmura: błąd zapisu kvdb.io (tryb lokalny)', 'red');
+                            setCloudStatus('Chmura: tryb lokalny + LIVE w przeglądarce', 'amber');
                         }
                     }
                 }
@@ -808,7 +808,7 @@
                 return true;
             } catch (_) {
                 startCloudPolling();
-                setCloudStatus('Chmura: kvdb.io niedostępne (tryb lokalny)', 'red');
+                setCloudStatus('Chmura: tryb lokalny (brak dostępu do kvdb.io)', 'amber');
                 return false;
             }
         }
@@ -886,7 +886,10 @@
             } catch (_) {
                 cloudDb = null;
                 cloudDocRef = null;
-                setCloudStatus('Chmura: błąd połączenia (tryb lokalny)', 'red');
+                const kvdbReady = await initKvdbSync();
+                if (!kvdbReady) {
+                    setCloudStatus('Chmura: tryb lokalny (błąd połączenia Firebase)', 'amber');
+                }
             }
         }
 
