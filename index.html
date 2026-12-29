@@ -442,7 +442,6 @@
             if (!bucket) return '';
             return `https://kvdb.io/${encodeURIComponent(bucket)}/${encodeURIComponent(KVDB_STATE_KEY)}`;
         }
-        }
 
         function getFirebaseConfig() {
             if (typeof __firebase_config !== 'undefined' && __firebase_config) {
@@ -494,6 +493,22 @@
                 showToast('Wyłączono konfigurację chmury.', 'info');
             }
         }
+
+        function setCloudStatus(message, tone = 'amber') {
+            const textEl = document.getElementById('cloud-status-text');
+            const bannerEl = document.getElementById('cloud-status-banner');
+            if (textEl) textEl.textContent = message;
+            if (bannerEl) {
+                const toneClasses = {
+                    green: 'text-emerald-300 border-emerald-500/40 bg-emerald-950/30',
+                    red: 'text-red-300 border-red-500/40 bg-red-950/30',
+                    amber: 'text-amber-300 border-swdr-border bg-swdr-bg'
+                };
+                bannerEl.className = `text-[11px] font-mono px-3 py-2 rounded border flex items-center justify-between gap-2 ${toneClasses[tone] || toneClasses.amber}`;
+            }
+        }
+
+        window.setCloudStatus = setCloudStatus;
 
         function saveFirebaseConfigFromModal() {
             const textarea = document.getElementById('firebase-config-input');
