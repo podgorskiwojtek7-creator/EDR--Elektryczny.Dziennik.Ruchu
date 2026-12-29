@@ -697,8 +697,17 @@
             isApplyingCloudState = true;
             try {
                 const prevMsgCount = Array.isArray(state.messages) ? state.messages.length : 0;
+                const incomingUsers = Array.isArray(parsed.users) && parsed.users.length
+                    ? parsed.users
+                    : structuredClone(DEFAULT_DATA.users);
+                const mergedUsers = [...incomingUsers];
+                for (const defUser of DEFAULT_DATA.users) {
+                    if (!mergedUsers.some(u => (u.login || '').trim().toLowerCase() === defUser.login)) {
+                        mergedUsers.unshift(structuredClone(defUser));
+                    }
+                }
                 state = {
-                    users: Array.isArray(parsed.users) && parsed.users.length ? parsed.users : structuredClone(DEFAULT_DATA.users),
+                    users: mergedUsers,
                     stations: Array.isArray(parsed.stations) && parsed.stations.length ? parsed.stations : structuredClone(DEFAULT_DATA.stations),
                     tracks: Array.isArray(parsed.tracks) ? parsed.tracks : structuredClone(DEFAULT_DATA.tracks),
                     stopRules: parsed.stopRules && typeof parsed.stopRules === 'object' ? parsed.stopRules : structuredClone(DEFAULT_DATA.stopRules),
@@ -1372,12 +1381,16 @@
             e.preventDefault();
             const login = document.getElementById('login-username').value.trim();
             const password = document.getElementById('login-password').value.trim();
-            let user = state.users.find(u => u.login === login && u.password === password);
-            if (!user && login === 'admin' && password === '123') {
-                user = { login: 'admin', password: '123', role: 'admin', station: '' };
-                if (!state.users.some(u => u.login === 'admin')) {
-                    state.users.unshift(user);
-                    saveState();
+            const normalizedLogin = login.toLowerCase();
+            let user = state.users.find(u => (u.login || '').trim().toLowerCase() === normalizedLogin && String(u.password || '').trim() === password);
+            if (!user) {
+                const fallback = DEFAULT_DATA.users.find(u => u.login === normalizedLogin && u.password === password);
+                if (fallback) {
+                    user = structuredClone(fallback);
+                    if (!state.users.some(u => (u.login || '').trim().toLowerCase() === normalizedLogin)) {
+                        state.users.unshift(user);
+                        saveState();
+                    }
                 }
             }
             if (!user) {
