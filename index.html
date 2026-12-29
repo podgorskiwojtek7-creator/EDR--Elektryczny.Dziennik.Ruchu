@@ -775,6 +775,15 @@
                             <button type="button" onclick="openTrainRjModal('${train.id}')" class="text-left hover:underline focus:outline-none" title="Kliknij, aby zobaczyć cały rozkład">
                                 <span class="text-blue-400 hover:text-blue-300 font-bold">${train.category} ${train.number}</span>
                                 <span class="text-[10px] text-swdr-muted">(${train.serviceType || 'osobowy'})</span>
+                            </button>
+                        </td>
+                        <td class="py-2 px-2 text-center font-mono text-slate-200">${stop.arrival || '-'}</td>
+                        <td class="py-2 px-2 text-center font-mono" title="${stop.ptReason || ''}">${idx === 0 ? 'START' : (stop.stopType === '-' ? 'przelot' : `${stop.stopType} ${stop.duration}'`)}${stop.autoPt ? ' <span class="text-swdr-amber">[AUTO]</span>' : ''}</td>
+                        <td class="py-2 px-2 text-center font-mono font-bold text-swdr-green">${stop.departure || '-'}</td>
+                        <td class="py-2 px-2 text-center font-mono ${delayCls}">${delay > 0 ? `+${delay}` : '0'}</td>
+                        <td class="py-2 px-2 text-center font-mono">
+                            <input id="act-dep-${train.id}-${idx}" type="text" value="${stop.actualDeparture || ''}" placeholder="HH:MM" class="w-16 bg-swdr-bg border border-swdr-border text-center text-white text-xs px-1 py-0.5 outline-none">
+                        </td>
                         <td class="py-2 px-3 text-right space-x-1 whitespace-nowrap">
                             <button type="button" onclick="setNowActualDep('${train.id}', ${idx})" class="px-2 py-1 bg-swdr-surface border border-swdr-border text-[10px] font-mono text-slate-200">TERAZ</button>
                             <button type="button" onclick="saveActualDep('${train.id}', ${idx})" class="px-2 py-1 bg-swdr-blue text-white text-[10px] font-semibold uppercase">Odj.</button>
