@@ -490,10 +490,15 @@
             try {
                 localStorage.removeItem(FIREBASE_CONFIG_KEY);
             } catch (_) {}
+            cloudDb = null;
+            cloudDocRef = null;
             setCloudStatus('Chmura: tryb lokalny (tylko ta przeglądarka)', 'amber');
             closeFirebaseConfigModal();
+            if (typeof initKvdbSync === 'function') {
+                initKvdbSync();
+            }
             if (typeof showToast === 'function') {
-                showToast('Wyłączono konfigurację chmury.', 'info');
+                showToast('Wyłączono konfigurację Firebase. Aktywny kanał LIVE.', 'info');
             }
         }
 
@@ -882,6 +887,9 @@
         async function initCloudSync() {
             const cfg = getFirebaseConfig();
             if (!cfg || !cfg.apiKey || !cfg.projectId) {
+                if (cfg) {
+                    try { localStorage.removeItem(FIREBASE_CONFIG_KEY); } catch (_) {}
+                }
                 const kvdbReady = await initKvdbSync();
                 if (!kvdbReady) {
                     setCloudStatus('Chmura: tryb lokalny (tylko ta przeglądarka)', 'amber');
