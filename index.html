@@ -573,6 +573,9 @@
         let isApplyingCloudState = false;
         let cloudSaveTimer = null;
         let broadcastChannel = null;
+        let cloudPollTimer = null;
+        let lastAppliedUpdatedAt = 0;
+        let lastSavedUpdatedAt = 0;
 
         function initLocalLiveSync() {
             try {
@@ -632,8 +635,11 @@
             cloudSaveTimer = setTimeout(async () => {
                 try {
                     const { setDoc } = await import('https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js');
+                    const now = Date.now();
+                    lastSavedUpdatedAt = now;
+                    lastAppliedUpdatedAt = now;
                     await setDoc(cloudDocRef, {
-                        updatedAt: Date.now(),
+                        updatedAt: now,
                         payload: JSON.stringify(state)
                     }, { merge: true });
                 } catch (_) {
@@ -642,8 +648,9 @@
             }, 200);
         }
 
-        function applyCloudPayload(rawPayload) {
+        function applyCloudPayload(rawPayload, remoteUpdatedAt = 0) {
             if (!rawPayload) return;
+            if (remoteUpdatedAt && remoteUpdatedAt <= lastAppliedUpdatedAt) return;
             let parsed = null;
             try {
                 parsed = typeof rawPayload === 'string' ? JSON.parse(rawPayload) : rawPayload;
@@ -663,6 +670,9 @@
                     trains: Array.isArray(parsed.trains) ? parsed.trains : [],
                     messages: Array.isArray(parsed.messages) ? parsed.messages : []
                 };
+                if (remoteUpdatedAt) {
+                    lastAppliedUpdatedAt = Math.max(lastAppliedUpdatedAt, remoteUpdatedAt);
+                }
                 try {
                     localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
                 } catch (_) {}
@@ -690,6 +700,24 @@
             }
         }
 
+        function startCloudPolling() {
+            if (cloudPollTimer) clearInterval(cloudPollTimer);
+            cloudPollTimer = setInterval(async () => {
+                if (!cloudDb || !cloudDocRef || isApplyingCloudState) return;
+                try {
+                    const { getDoc } = await import('https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js');
+                    const snap = await getDoc(cloudDocRef);
+                    if (!snap.exists()) return;
+                    const data = snap.data();
+                    const updatedAt = Number(data?.updatedAt || 0);
+                    if (data?.payload && updatedAt > lastAppliedUpdatedAt && updatedAt !== lastSavedUpdatedAt) {
+                        applyCloudPayload(data.payload, updatedAt);
+                        setCloudStatus('Chmura: LIVE (synchronizacja włączona)', 'green');
+                    }
+                } catch (_) {}
+            }, 2500);
+        }
+
         async function initCloudSync() {
             const cfg = getFirebaseConfig();
             if (!cfg || !cfg.apiKey || !cfg.projectId) {
@@ -700,6 +728,10 @@
             if (cloudUnsubscribe) {
                 try { cloudUnsubscribe(); } catch (_) {}
                 cloudUnsubscribe = null;
+            }
+            if (cloudPollTimer) {
+                clearInterval(cloudPollTimer);
+                cloudPollTimer = null;
             }
 
             setCloudStatus('Chmura: łączenie...', 'amber');
@@ -723,10 +755,13 @@
 
                 const snap = await getDoc(docRef);
                 if (snap.exists() && snap.data()?.payload) {
-                    applyCloudPayload(snap.data().payload);
+                    applyCloudPayload(snap.data().payload, Number(snap.data()?.updatedAt || 0));
                 } else {
+                    const now = Date.now();
+                    lastSavedUpdatedAt = now;
+                    lastAppliedUpdatedAt = now;
                     await setDoc(docRef, {
-                        updatedAt: Date.now(),
+                        updatedAt: now,
                         payload: JSON.stringify(state)
                     }, { merge: true });
                 }
@@ -737,7 +772,7 @@
                         if (!snapshot.exists()) return;
                         const data = snapshot.data();
                         if (data && data.payload) {
-                            applyCloudPayload(data.payload);
+                            applyCloudPayload(data.payload, Number(data.updatedAt || 0));
                         }
                         setCloudStatus('Chmura: LIVE (synchronizacja włączona)', 'green');
                     },
@@ -748,6 +783,7 @@
                     }
                 );
 
+                startCloudPolling();
                 setCloudStatus('Chmura: LIVE (synchronizacja włączona)', 'green');
             } catch (_) {
                 cloudDb = null;
