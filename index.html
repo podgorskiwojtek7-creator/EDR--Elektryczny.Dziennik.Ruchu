@@ -562,6 +562,12 @@
         let currentMasSubtab = 'builder';
         let soundEnabled = (localStorage.getItem(SOUND_KEY) !== 'false');
 
+        let cloudDb = null;
+        let cloudDocRef = null;
+        let cloudUnsubscribe = null;
+        let isApplyingCloudState = false;
+        let cloudSaveTimer = null;
+
         function loadState() {
             try {
                 const raw = localStorage.getItem(STORAGE_KEY);
@@ -585,7 +591,140 @@
             try {
                 localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
             } catch (_) {}
+            scheduleCloudSave();
         }
+
+        function scheduleCloudSave() {
+            if (isApplyingCloudState || !cloudDb || !cloudDocRef) return;
+            if (cloudSaveTimer) clearTimeout(cloudSaveTimer);
+            cloudSaveTimer = setTimeout(async () => {
+                try {
+                    const { setDoc } = await import('https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js');
+                    await setDoc(cloudDocRef, {
+                        updatedAt: Date.now(),
+                        payload: JSON.stringify(state)
+                    }, { merge: true });
+                } catch (_) {
+                    setCloudStatus('Chmura: błąd zapisu (sprawdź reguły Firestore)', 'red');
+                }
+            }, 200);
+        }
+
+        function applyCloudPayload(rawPayload) {
+            if (!rawPayload) return;
+            let parsed = null;
+            try {
+                parsed = typeof rawPayload === 'string' ? JSON.parse(rawPayload) : rawPayload;
+            } catch (_) {
+                return;
+            }
+            if (!parsed || typeof parsed !== 'object') return;
+
+            isApplyingCloudState = true;
+            try {
+                const prevMsgCount = Array.isArray(state.messages) ? state.messages.length : 0;
+                state = {
+                    users: Array.isArray(parsed.users) && parsed.users.length ? parsed.users : structuredClone(DEFAULT_DATA.users),
+                    stations: Array.isArray(parsed.stations) && parsed.stations.length ? parsed.stations : structuredClone(DEFAULT_DATA.stations),
+                    tracks: Array.isArray(parsed.tracks) ? parsed.tracks : structuredClone(DEFAULT_DATA.tracks),
+                    stopRules: parsed.stopRules && typeof parsed.stopRules === 'object' ? parsed.stopRules : structuredClone(DEFAULT_DATA.stopRules),
+                    trains: Array.isArray(parsed.trains) ? parsed.trains : [],
+                    messages: Array.isArray(parsed.messages) ? parsed.messages : []
+                };
+                try {
+                    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+                } catch (_) {}
+
+                if (currentUser) {
+                    const refreshed = state.users.find(u => u.login === currentUser.login);
+                    if (refreshed) currentUser = refreshed;
+                    const activeTab = !document.getElementById('tab-admin')?.classList.contains('hidden')
+                        ? 'admin'
+                        : (!document.getElementById('tab-maszynista')?.classList.contains('hidden') ? 'maszynista' : 'dyzurny');
+                    if (activeTab === 'dyzurny') {
+                        renderDyzurny();
+                        if (currentDrSubtab === 'all') renderAllRjView();
+                    } else if (activeTab === 'maszynista') {
+                        renderMaszynista();
+                    } else if (activeTab === 'admin') {
+                        renderAdmin();
+                    }
+                    if (state.messages.length > prevMsgCount && soundEnabled) {
+                        showToast('Nowy telefonogram w chmurze', 'info');
+                    }
+                }
+            } finally {
+                isApplyingCloudState = false;
+            }
+        }
+
+        async function initCloudSync() {
+            const cfg = getFirebaseConfig();
+            if (!cfg || !cfg.apiKey || !cfg.projectId) {
+                setCloudStatus('Chmura: tryb lokalny (tylko ta przeglądarka)', 'amber');
+                return;
+            }
+
+            if (cloudUnsubscribe) {
+                try { cloudUnsubscribe(); } catch (_) {}
+                cloudUnsubscribe = null;
+            }
+
+            setCloudStatus('Chmura: łączenie...', 'amber');
+
+            try {
+                const [{ initializeApp, getApps }, { getAuth, signInAnonymously }, { getFirestore, doc, getDoc, setDoc, onSnapshot }] = await Promise.all([
+                    import('https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js'),
+                    import('https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js'),
+                    import('https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js')
+                ]);
+
+                const appId = typeof __app_id !== 'undefined' && __app_id ? __app_id : 'default-app-id';
+                const app = getApps().length ? getApps()[0] : initializeApp(cfg, 'edr-sync-app');
+                const auth = getAuth(app);
+                await signInAnonymously(auth);
+
+                const db = getFirestore(app);
+                const docRef = doc(db, 'artifacts', appId, 'public', 'data', 'edr_state', 'shared');
+                cloudDb = db;
+                cloudDocRef = docRef;
+
+                const snap = await getDoc(docRef);
+                if (snap.exists() && snap.data()?.payload) {
+                    applyCloudPayload(snap.data().payload);
+                } else {
+                    await setDoc(docRef, {
+                        updatedAt: Date.now(),
+                        payload: JSON.stringify(state)
+                    }, { merge: true });
+                }
+
+                cloudUnsubscribe = onSnapshot(
+                    docRef,
+                    (snapshot) => {
+                        if (!snapshot.exists()) return;
+                        const data = snapshot.data();
+                        if (data && data.payload) {
+                            applyCloudPayload(data.payload);
+                        }
+                        setCloudStatus('Chmura: LIVE (synchronizacja włączona)', 'green');
+                    },
+                    () => {
+                        cloudDb = null;
+                        cloudDocRef = null;
+                        setCloudStatus('Chmura: brak uprawnień (włącz Anonymous Auth i reguły)', 'red');
+                    }
+                );
+
+                setCloudStatus('Chmura: LIVE (synchronizacja włączona)', 'green');
+            } catch (_) {
+                cloudDb = null;
+                cloudDocRef = null;
+                setCloudStatus('Chmura: błąd połączenia (tryb lokalny)', 'red');
+            }
+        }
+
+        window.initCloudSync = initCloudSync;
 
         function showToast(message, type = 'info') {
             const container = document.getElementById('toast-container');
@@ -1165,9 +1304,7 @@
 
         updateClock();
         setInterval(updateClock, 1000);
-        if (getFirebaseConfig()) {
-            setCloudStatus('Chmura: skonfigurowano Firebase', 'green');
-        }
+        initCloudSync();
     </script>
 </body>
 </html>
