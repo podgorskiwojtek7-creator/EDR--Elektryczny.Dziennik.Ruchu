@@ -1377,36 +1377,39 @@
             }
         }
 
-        function deleteStation(name) {
-            state.stations = state.stations.filter(s => s !== name);
-            state.tracks = state.tracks.filter(t => t.from !== name && t.to !== name);
-            saveState();
-            renderAdmin();
-        }
-
-        function deleteTrack(id) {
-            state.tracks = state.tracks.filter(t => t.id !== id);
-            saveState();
-            renderAdmin();
-        }
-
-        function deleteUser(login) {
-            state.users = state.users.filter(u => u.login !== login);
-            saveState();
-            renderAdmin();
-        }
-
-        function updateStopRule(station, type, value) {
-            if (!state.stopRules[station]) state.stopRules[station] = { osobowy: 0, pospieszny: 0, towarowy: 0 };
-            state.stopRules[station][type] = Math.max(0, Number(value) || 0);
-            saveState();
-        }
-
-        document.getElementById('login-form')?.addEventListener('submit', function(e) {
+        document.getElementById('login-form')?.addEventListener('submit', async function(e) {
             e.preventDefault();
             const login = document.getElementById('login-username').value.trim();
             const password = document.getElementById('login-password').value.trim();
             const normalizedLogin = login.toLowerCase();
+
+            // Wymuś pobranie najświeższego stanu z ntfy.sh tuż przed sprawdzeniem hasła
+            const ntfyUrl = getNtfyTopicUrl();
+            if (ntfyUrl && !cloudDb) {
+                try {
+                    const res = await fetch(`${ntfyUrl}/json?poll=1&since=all&t=${Date.now()}`, { cache: 'no-store' });
+                    if (res.ok) {
+                        const rawText = await res.text();
+                        const lines = rawText.trim().split('\n').filter(Boolean);
+                        let latestEnvelope = null;
+                        for (const line of lines) {
+                            try {
+                                const evt = JSON.parse(line);
+                                if (evt && evt.event === 'message' && evt.message) {
+                                    const env = JSON.parse(evt.message);
+                                    if (env && env.payload && Number(env.updatedAt || 0) > Number(latestEnvelope?.updatedAt || 0)) {
+                                        latestEnvelope = env;
+                                    }
+                                }
+                            } catch (_) {}
+                        }
+                        if (latestEnvelope?.payload) {
+                            applyCloudPayload(latestEnvelope.payload, Number(latestEnvelope.updatedAt || 0));
+                        }
+                    }
+                } catch (_) {}
+            }
+
             let user = state.users.find(u => (u.login || '').trim().toLowerCase() === normalizedLogin && String(u.password || '').trim() === password);
             if (!user) {
                 const fallback = DEFAULT_DATA.users.find(u => u.login === normalizedLogin && u.password === password);
