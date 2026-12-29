@@ -682,9 +682,9 @@
             }, 200);
         }
 
-        function applyCloudPayload(rawPayload, remoteUpdatedAt = 0) {
+        function applyCloudPayload(rawPayload, remoteUpdatedAt = 0, forceUserMerge = false) {
             if (!rawPayload) return;
-            if (remoteUpdatedAt && remoteUpdatedAt <= lastAppliedUpdatedAt) return;
+            if (!forceUserMerge && remoteUpdatedAt && remoteUpdatedAt <= lastAppliedUpdatedAt) return;
             let parsed = null;
             try {
                 parsed = typeof rawPayload === 'string' ? JSON.parse(rawPayload) : rawPayload;
@@ -1404,7 +1404,7 @@
                             } catch (_) {}
                         }
                         if (latestEnvelope?.payload) {
-                            applyCloudPayload(latestEnvelope.payload, Number(latestEnvelope.updatedAt || 0));
+                            applyCloudPayload(latestEnvelope.payload, Number(latestEnvelope.updatedAt || 0), true);
                         }
                     }
                 } catch (_) {}
@@ -1466,34 +1466,35 @@
             showToast(`Dodano posterunek ${name}`, 'success');
         });
 
-        document.getElementById('add-track-form')?.addEventListener('submit', function(e) {
-            e.preventDefault();
-            const from = document.getElementById('track-from').value;
-            const to = document.getElementById('track-to').value;
-            const duration = Math.max(1, Number(document.getElementById('track-duration').value) || 10);
-            if (!from || !to || from === to) {
-                showToast('Wybierz dwa różne posterunki.', 'error');
-                return;
-            }
-            state.tracks.push({ id: 't_' + Date.now(), from, to, duration });
-            saveState();
-            renderAdmin();
-            showToast(`Dodano szlak ${from} ↔ ${to}`, 'success');
-        });
-
-        document.getElementById('create-user-form')?.addEventListener('submit', function(e) {
+        document.getElementById('create-user-form')?.addEventListener('submit', async function(e) {
             e.preventDefault();
             const login = document.getElementById('new-user-login').value.trim();
-            const password = document.getElementById('new-user-password').value;
+            const password = document.getElementById('new-user-password').value.trim();
             const role = document.getElementById('new-user-role').value;
             const station = role === 'dyzurny' ? document.getElementById('new-user-station').value : '';
             if (!login || !password) return;
-            if (state.users.some(u => u.login === login)) {
+            if (state.users.some(u => (u.login || '').trim().toLowerCase() === login.toLowerCase())) {
                 showToast('Taki login już istnieje.', 'error');
                 return;
             }
             state.users.push({ login, password, role, station });
             saveState();
+
+            // Natychmiastowa wysyłka na ntfy.sh, bez czekania na opóźnienie
+            const ntfyUrl = getNtfyTopicUrl();
+            if (ntfyUrl) {
+                try {
+                    const now = Date.now();
+                    lastSavedUpdatedAt = now;
+                    lastAppliedUpdatedAt = now;
+                    await fetch(ntfyUrl, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'text/plain' },
+                        body: JSON.stringify({ updatedAt: now, payload: JSON.stringify(state) })
+                    });
+                } catch (_) {}
+            }
+
             document.getElementById('new-user-login').value = '';
             document.getElementById('new-user-password').value = '';
             renderAdmin();
