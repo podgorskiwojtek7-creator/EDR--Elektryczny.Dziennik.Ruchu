@@ -494,7 +494,9 @@
             cloudDocRef = null;
             setCloudStatus('Chmura: tryb lokalny (tylko ta przeglądarka)', 'amber');
             closeFirebaseConfigModal();
-            if (typeof initKvdbSync === 'function') {
+            if (typeof initCloudSync === 'function') {
+                initCloudSync();
+            } else if (typeof initKvdbSync === 'function') {
                 initKvdbSync();
             }
             if (typeof showToast === 'function') {
@@ -527,17 +529,18 @@
             const textarea = document.getElementById('firebase-config-input');
             const raw = textarea ? textarea.value.trim() : '';
             if (!raw) {
-                if (typeof showToast === 'function') {
-                    showToast('Wklej konfigurację JSON Firebase.', 'error');
-                }
+                clearFirebaseConfig();
                 return;
             }
             try {
                 const parsed = JSON.parse(raw);
                 if (!parsed || !parsed.apiKey || !parsed.projectId) {
+                    try { localStorage.removeItem(FIREBASE_CONFIG_KEY); } catch (_) {}
                     if (typeof showToast === 'function') {
-                        showToast('Brakuje apiKey lub projectId w JSON.', 'error');
+                        showToast('Niepełny JSON Firebase — wyczyszczono i zostawiono LIVE.', 'info');
                     }
+                    closeFirebaseConfigModal();
+                    initCloudSync();
                     return;
                 }
                 try {
