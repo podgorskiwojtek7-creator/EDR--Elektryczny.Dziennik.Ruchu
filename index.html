@@ -431,6 +431,8 @@
         const STORAGE_KEY = 'edr_kolejowy_rp_state_v2';
         const SOUND_KEY = 'edr_kolejowy_rp_sound_v1';
         const FIREBASE_CONFIG_KEY = 'edr_kolejowy_rp_firebase_config_v1';
+        const SYNC_CHANNEL_NAME = 'edr_kolejowy_rp_live_sync_v1';
+        const DEFAULT_FIREBASE_CONFIG = null;
         const CLOUD_DOC_PATH = ['artifacts', typeof __app_id !== 'undefined' ? __app_id : 'default-app-id', 'public', 'data', 'edr_state', 'shared'];
 
         function setCloudStatus(text, tone = 'amber') {
@@ -453,6 +455,9 @@
                         ? JSON.parse(__firebase_config)
                         : __firebase_config;
                 } catch (_) {}
+            }
+            if (DEFAULT_FIREBASE_CONFIG && DEFAULT_FIREBASE_CONFIG.apiKey && DEFAULT_FIREBASE_CONFIG.projectId) {
+                return DEFAULT_FIREBASE_CONFIG;
             }
             try {
                 const raw = localStorage.getItem(FIREBASE_CONFIG_KEY);
@@ -567,6 +572,27 @@
         let cloudUnsubscribe = null;
         let isApplyingCloudState = false;
         let cloudSaveTimer = null;
+        let broadcastChannel = null;
+
+        function initLocalLiveSync() {
+            try {
+                if ('BroadcastChannel' in window) {
+                    if (broadcastChannel) broadcastChannel.close();
+                    broadcastChannel = new BroadcastChannel(SYNC_CHANNEL_NAME);
+                    broadcastChannel.onmessage = (event) => {
+                        if (event && event.data && event.data.payload) {
+                            applyCloudPayload(event.data.payload);
+                        }
+                    };
+                }
+            } catch (_) {}
+
+            window.addEventListener('storage', (event) => {
+                if (event.key === STORAGE_KEY && event.newValue && !isApplyingCloudState) {
+                    applyCloudPayload(event.newValue);
+                }
+            });
+        }
 
         function loadState() {
             try {
@@ -588,9 +614,15 @@
         }
 
         function saveState() {
+            const serialized = JSON.stringify(state);
             try {
-                localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+                localStorage.setItem(STORAGE_KEY, serialized);
             } catch (_) {}
+            if (!isApplyingCloudState && broadcastChannel) {
+                try {
+                    broadcastChannel.postMessage({ payload: serialized, ts: Date.now() });
+                } catch (_) {}
+            }
             scheduleCloudSave();
         }
 
@@ -1304,6 +1336,7 @@
 
         updateClock();
         setInterval(updateClock, 1000);
+        initLocalLiveSync();
         initCloudSync();
     </script>
 </body>
