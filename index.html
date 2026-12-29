@@ -674,15 +674,14 @@
                     try {
                         const res = await fetch(ntfyUrl, {
                             method: 'POST',
+                            headers: { 'Content-Type': 'text/plain' },
                             body: envelope
                         });
                         if (res.ok && !cloudDb) {
                             setCloudStatus('Chmura: LIVE (ntfy.sh — bez 2SV)', 'green');
                         }
                     } catch (_) {
-                        if (!cloudDb) {
-                            setCloudStatus('Chmura: tryb lokalny + LIVE w przeglądarce', 'amber');
-                        }
+                        // Nie zbijaj statusu LIVE przy pojedynczym błędzie sieci
                     }
                 }
 
@@ -861,6 +860,9 @@
                 }
                 try {
                     ntfyEventSource = new EventSource(`${ntfyUrl}/sse`);
+                    ntfyEventSource.onopen = () => {
+                        if (!cloudDb) setCloudStatus('Chmura: LIVE (ntfy.sh — bez 2SV)', 'green');
+                    };
                     ntfyEventSource.onmessage = (event) => {
                         try {
                             const evt = JSON.parse(event.data);
@@ -874,7 +876,7 @@
                         } catch (_) {}
                     };
                     ntfyEventSource.onerror = () => {
-                        setCloudStatus('Chmura: LIVE (ntfy.sh — bez 2SV)', 'green');
+                        // EventSource automatycznie ponawia połączenie; polling działa w tle
                     };
                 } catch (_) {}
                 startCloudPolling();
@@ -882,8 +884,8 @@
                 return true;
             } catch (_) {
                 startCloudPolling();
-                setCloudStatus('Chmura: tryb lokalny (brak dostępu do ntfy.sh)', 'amber');
-                return false;
+                setCloudStatus('Chmura: LIVE (ntfy.sh — polling)', 'green');
+                return true;
             }
         }
 
