@@ -595,6 +595,7 @@
         let cloudPollTimer = null;
         let lastAppliedUpdatedAt = 0;
         let lastSavedUpdatedAt = 0;
+        let ntfyEventSource = null;
 
         function initLocalLiveSync() {
             try {
@@ -728,6 +729,12 @@
                     localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
                 } catch (_) {}
 
+                const debugEl = document.getElementById('cloud-sync-debug');
+                if (debugEl) {
+                    const logins = state.users.map(u => u.login).join(', ');
+                    debugEl.textContent = `Konta (${state.users.length}): ${logins}`;
+                }
+
                 if (currentUser) {
                     const refreshed = state.users.find(u => u.login === currentUser.login);
                     if (refreshed) currentUser = refreshed;
@@ -805,6 +812,10 @@
 
             setCloudStatus('Chmura: łączenie z ntfy.sh...', 'amber');
             try {
+                if (ntfyEventSource) {
+                    try { ntfyEventSource.close(); } catch (_) {}
+                    ntfyEventSource = null;
+                }
                 const res = await fetch(`${ntfyUrl}/json?poll=1&since=all&t=${Date.now()}`, { cache: 'no-store' });
                 if (res.ok) {
                     const rawText = await res.text();
@@ -815,24 +826,40 @@
                             const evt = JSON.parse(line);
                             if (evt && evt.event === 'message' && evt.message) {
                                 const env = JSON.parse(evt.message);
-                                if (env && env.payload && Number(env.updatedAt || 0) > Number(latestEnvelope?.updatedAt || 0)) {
+                                if (env && env.payload && Number(env.updatedAt || 0) >= Number(latestEnvelope?.updatedAt || 0)) {
                                     latestEnvelope = env;
                                 }
                             }
                         } catch (_) {}
                     }
                     if (latestEnvelope?.payload) {
-                        applyCloudPayload(latestEnvelope.payload, Number(latestEnvelope.updatedAt || 0));
+                        applyCloudPayload(latestEnvelope.payload, Number(latestEnvelope.updatedAt || 0), true);
                     } else {
                         const now = Date.now();
                         lastSavedUpdatedAt = now;
                         lastAppliedUpdatedAt = now;
                         await fetch(ntfyUrl, {
                             method: 'POST',
+                            headers: { 'Content-Type': 'text/plain' },
                             body: JSON.stringify({ updatedAt: now, payload: JSON.stringify(state) })
                         });
                     }
                 }
+                try {
+                    ntfyEventSource = new EventSource(`${ntfyUrl}/sse`);
+                    ntfyEventSource.onmessage = (event) => {
+                        try {
+                            const evt = JSON.parse(event.data);
+                            if (evt && evt.event === 'message' && evt.message) {
+                                const env = JSON.parse(evt.message);
+                                if (env && env.payload) {
+                                    applyCloudPayload(env.payload, Number(env.updatedAt || 0), true);
+                                    setCloudStatus('Chmura: LIVE (ntfy.sh — bez 2SV)', 'green');
+                                }
+                            }
+                        } catch (_) {}
+                    };
+                } catch (_) {}
                 startCloudPolling();
                 setCloudStatus('Chmura: LIVE (ntfy.sh — bez 2SV)', 'green');
                 return true;
@@ -1391,11 +1418,20 @@
             const password = document.getElementById('login-password').value.trim();
             const normalizedLogin = login.toLowerCase();
 
-            // Wymuś pobranie najświeższego stanu z ntfy.sh tuż przed sprawdzeniem hasła
+            // Szybkie sprawdzenie lokalne + domyślne konta, żeby logowanie nigdy nie wisiało
+            let user = state.users.find(u => (u.login || '').trim().toLowerCase() === normalizedLogin && String(u.password || '').trim() === password);
+
+            // Jeśli nie znaleziono lokalnie, spróbuj pobrać najświeższy stan z ntfy.sh (z limitem czasu 2.5s)
             const ntfyUrl = getNtfyTopicUrl();
-            if (ntfyUrl && !cloudDb) {
+            if (!user && ntfyUrl && !cloudDb) {
                 try {
-                    const res = await fetch(`${ntfyUrl}/json?poll=1&since=all&t=${Date.now()}`, { cache: 'no-store' });
+                    const controller = new AbortController();
+                    const timer = setTimeout(() => controller.abort(), 2500);
+                    const res = await fetch(`${ntfyUrl}/json?poll=1&since=all&t=${Date.now()}`, {
+                        cache: 'no-store',
+                        signal: controller.signal
+                    });
+                    clearTimeout(timer);
                     if (res.ok) {
                         const rawText = await res.text();
                         const lines = rawText.trim().split('\n').filter(Boolean);
@@ -1417,9 +1453,9 @@
                         }
                     }
                 } catch (_) {}
+                user = state.users.find(u => (u.login || '').trim().toLowerCase() === normalizedLogin && String(u.password || '').trim() === password);
             }
 
-            let user = state.users.find(u => (u.login || '').trim().toLowerCase() === normalizedLogin && String(u.password || '').trim() === password);
             if (!user) {
                 const fallback = DEFAULT_DATA.users.find(u => u.login === normalizedLogin && u.password === password);
                 if (fallback) {
