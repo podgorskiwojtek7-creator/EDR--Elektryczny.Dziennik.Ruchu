@@ -403,980 +403,113 @@
     <script>
         const STORAGE_KEY = 'edr_kolejowy_rp_state_v1';
         const SOUND_KEY = 'edr_kolejowy_rp_sound_v1';
-
-        const DEFAULT_DATA = {
-            users: [
-                { login: 'admin', passwordHash: 'admin123', role: 'admin', station: 'Bydgoszcz Główna' },
-                { login: 'Hydrant40766', passwordHash: 'Pies1234', role: 'admin', station: 'Bydgoszcz Główna' },
-                { login: 'dyzurny', passwordHash: 'dr123', role: 'dyzurny', station: 'Bydgoszcz Główna' },
-                { login: 'maszynista', passwordHash: 'mas123', role: 'maszynista', station: 'Bydgoszcz Główna' }
-            ],
-            stations: [
-                { name: 'Bydgoszcz Główna' },
-                { name: 'Maksymilianowo' },
-                { name: 'Pruszcz Bagienica' },
-                { name: 'Tuchola' },
-                { name: 'Szczecinek' }
-            ],
-            tracks: [
-                { id: 'trk-1', from: 'Bydgoszcz Główna', to: 'Maksymilianowo', duration: 9 },
-                { id: 'trk-2', from: 'Maksymilianowo', to: 'Pruszcz Bagienica', duration: 16 },
-                { id: 'trk-3', from: 'Pruszcz Bagienica', to: 'Tuchola', duration: 14 },
-                { id: 'trk-4', from: 'Tuchola', to: 'Szczecinek', duration: 28 }
-            ],
-            trains: [],
-            stopRules: {
-                'Bydgoszcz Główna': {
-                    osobowy: { type: 'PH', duration: 2 },
-                    pospieszny: { type: 'PH', duration: 3 },
-                    towarowy: { type: '-', duration: 0 }
-                },
-                'Maksymilianowo': {
-                    osobowy: { type: 'PH', duration: 1 },
-                    pospieszny: { type: '-', duration: 0 },
-                    towarowy: { type: 'PT', duration: 4 }
-                },
-            },
-            messages: []
-        };
-
-        let appState = loadState();
-        let currentUser = null;
-        let currentDrStation = DEFAULT_DATA.stations[0].name;
-        let currentDrSubtab = 'station';
-        let currentMasSubtab = 'builder';
-        let builderStops = [];
-        let pendingDeleteLogin = null;
-        let soundEnabled = localStorage.getItem(SOUND_KEY) !== 'false';
+        const CLOUD_DOC_PATH = ['artifacts', typeof __app_id !== 'undefined' ? __app_id : 'default-app-id', 'public', 'data', 'edr_state', 'shared'];
+// ... existing code ... -->
         let audioCtx = null;
-
-        function loadState() {
-            try {
-                const raw = localStorage.getItem(STORAGE_KEY);
-                if (!raw) return JSON.parse(JSON.stringify(DEFAULT_DATA));
-                const parsed = JSON.parse(raw);
-                return {
-                    users: Array.isArray(parsed.users) && parsed.users.length ? parsed.users : JSON.parse(JSON.stringify(DEFAULT_DATA.users)),
-                    stations: Array.isArray(parsed.stations) && parsed.stations.length ? parsed.stations : JSON.parse(JSON.stringify(DEFAULT_DATA.stations)),
-                    tracks: Array.isArray(parsed.tracks) ? parsed.tracks : JSON.parse(JSON.stringify(DEFAULT_DATA.tracks)),
-                    trains: Array.isArray(parsed.trains) ? parsed.trains : JSON.parse(JSON.stringify(DEFAULT_DATA.trains)),
-                    stopRules: parsed.stopRules && typeof parsed.stopRules === 'object' ? parsed.stopRules : JSON.parse(JSON.stringify(DEFAULT_DATA.stopRules)),
-                    messages: Array.isArray(parsed.messages) ? parsed.messages : []
-                };
-            } catch {
-                return JSON.parse(JSON.stringify(DEFAULT_DATA));
-            }
-        }
-
+        let cloudDb = null;
+        let cloudUser = null;
+        let cloudUnsubscribe = null;
+        let isApplyingRemoteState = false;
+        let cloudSaveTimer = null;
+// ... existing code ... -->
         function saveState() {
             try {
                 localStorage.setItem(STORAGE_KEY, JSON.stringify(appState));
                 renderAllViews();
+                scheduleCloudSave();
             } catch (err) {
                 console.error(err);
                 showToast('Błąd zapisu stanu.', 'error');
             }
         }
 
-        function showToast(msg, type = 'info') {
-            const container = document.getElementById('toast-container');
-            const color = type === 'error' ? 'border-swdr-red text-red-200 bg-red-950/50' : type === 'warning' ? 'border-swdr-amber text-amber-200 bg-amber-950/40' : type === 'success' ? 'border-swdr-green text-emerald-200 bg-emerald-950/40' : 'border-swdr-blue text-blue-200 bg-blue-950/40';
-            const el = document.createElement('div');
-            el.className = `panel-card border ${color} px-3.5 py-2.5 text-xs font-mono animate-msg-enter`;
-            el.textContent = msg;
-            container.appendChild(el);
-            setTimeout(() => el.remove(), 3000);
+        function scheduleCloudSave() {
+            if (!cloudDb || !cloudUser || isApplyingRemoteState) return;
+            clearTimeout(cloudSaveTimer);
+            cloudSaveTimer = setTimeout(async () => {
+                try {
+                    const { doc, setDoc } = await import('https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js');
+                    const ref = doc(cloudDb, ...CLOUD_DOC_PATH);
+                    await setDoc(ref, {
+                        ...appState,
+                        updatedAt: Date.now(),
+                        updatedBy: currentUser?.login || cloudUser.uid
+                    }, { merge: true });
+                } catch (err) {
+                    console.error('Błąd synchronizacji w chmurze:', err);
+                }
+            }, 300);
         }
 
-        function playTone(type) {
-            if (!soundEnabled) return;
+        function normalizeLoadedState(parsed) {
+            return {
+                users: Array.isArray(parsed.users) && parsed.users.length ? parsed.users : JSON.parse(JSON.stringify(DEFAULT_DATA.users)),
+                stations: Array.isArray(parsed.stations) && parsed.stations.length ? parsed.stations : JSON.parse(JSON.stringify(DEFAULT_DATA.stations)),
+                tracks: Array.isArray(parsed.tracks) ? parsed.tracks : JSON.parse(JSON.stringify(DEFAULT_DATA.tracks)),
+                trains: Array.isArray(parsed.trains) ? parsed.trains : JSON.parse(JSON.stringify(DEFAULT_DATA.trains)),
+                stopRules: parsed.stopRules && typeof parsed.stopRules === 'object' ? parsed.stopRules : JSON.parse(JSON.stringify(DEFAULT_DATA.stopRules)),
+                messages: Array.isArray(parsed.messages) ? parsed.messages : []
+            };
+        }
+
+        async function initCloudSync() {
+            if (typeof __firebase_config === 'undefined' || !__firebase_config) return;
             try {
-                if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-                const now = audioCtx.currentTime;
-                const osc = audioCtx.createOscillator();
-                const gain = audioCtx.createGain();
-                osc.connect(gain);
-                gain.connect(audioCtx.destination);
-                if (type === 'send') {
-                    osc.frequency.setValueAtTime(660, now);
-                    gain.gain.setValueAtTime(0.05, now);
-                    osc.start(now);
-                    osc.stop(now + 0.08);
+                const firebaseConfig = JSON.parse(__firebase_config);
+                const { initializeApp } = await import('https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js');
+                const { getAuth, signInAnonymously, signInWithCustomToken } = await import('https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js');
+                const { getFirestore, doc, onSnapshot, setDoc } = await import('https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js');
+
+                const app = initializeApp(firebaseConfig);
+                const auth = getAuth(app);
+                cloudDb = getFirestore(app);
+
+                if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+                    await signInWithCustomToken(auth, __initial_auth_token);
                 } else {
-                    osc.frequency.setValueAtTime(880, now);
-                    osc.frequency.setValueAtTime(1046, now + 0.12);
-                    gain.gain.setValueAtTime(0.06, now);
-                    osc.start(now);
-                    osc.stop(now + 0.25);
+                    await signInAnonymously(auth);
                 }
-            } catch {}
-        }
+                cloudUser = auth.currentUser;
+                if (!cloudUser) return;
 
-        function toggleSound() {
-            soundEnabled = !soundEnabled;
-            localStorage.setItem(SOUND_KEY, String(soundEnabled));
-            updateSoundButton();
-        }
-
-        function updateSoundButton() {
-            const btn = document.getElementById('sound-toggle-btn');
-            if (!btn) return;
-            btn.textContent = `Dźwięk: ${soundEnabled ? 'ON' : 'OFF'}`;
-            btn.className = `px-3 py-1.5 bg-swdr-bg border border-swdr-border text-xs font-mono ${soundEnabled ? 'text-swdr-green' : 'text-swdr-muted'}`;
-        }
-
-        function timeToMinutes(hhmm) {
-            const [h, m] = String(hhmm || '00:00').split(':').map(Number);
-            return (Number.isFinite(h) ? h : 0) * 60 + (Number.isFinite(m) ? m : 0);
-        }
-
-        function addMinutesToTime(hhmm, mins) {
-            const total = (((timeToMinutes(hhmm) + Number(mins || 0)) % 1440) + 1440) % 1440;
-            const h = String(Math.floor(total / 60)).padStart(2, '0');
-            const m = String(total % 60).padStart(2, '0');
-            return `${h}:${m}`;
-        }
-
-        function getTrackDuration(from, to) {
-            const trk = (appState.tracks || []).find(t => (t.from === from && t.to === to) || (t.from === to && t.to === from));
-            return trk ? Number(trk.duration) : null;
-        }
-
-        function getConnectedStations(stationName) {
-            const out = [];
-            (appState.tracks || []).forEach(t => {
-                if (t.from === stationName) out.push({ name: t.to, duration: t.duration });
-                else if (t.to === stationName) out.push({ name: t.from, duration: t.duration });
-            });
-            return out;
-        }
-
-        function ensureDefaultUsers() {
-            if (!Array.isArray(appState.users)) {
-                appState.users = JSON.parse(JSON.stringify(DEFAULT_DATA.users));
-                return;
-            }
-            DEFAULT_DATA.users.forEach(defUser => {
-                const exists = appState.users.some(u => u.login.toLowerCase() === defUser.login.toLowerCase());
-                if (!exists) appState.users.push({ ...defUser });
-            });
-        }
-
-        function ensureStopRules() {
-            if (!appState.stopRules || typeof appState.stopRules !== 'object') appState.stopRules = {};
-            (appState.stations || []).forEach(st => {
-                if (!appState.stopRules[st.name]) {
-                    appState.stopRules[st.name] = {
-                        osobowy: { type: 'PH', duration: 1 },
-                        pospieszny: { type: '-', duration: 0 },
-                        towarowy: { type: '-', duration: 0 }
-                    };
-                }
-            });
-        }
-
-        function getStopRule(stationName, serviceType) {
-            ensureStopRules();
-            const type = ['osobowy', 'pospieszny', 'towarowy'].includes(serviceType) ? serviceType : 'osobowy';
-            const stationRules = appState.stopRules[stationName] || {};
-            const rule = stationRules[type] || { type: type === 'osobowy' ? 'PH' : '-', duration: 0 };
-            // PT jest nadawane wyłącznie automatycznie przy skomunikowaniu — w regułach admina zostaje PH lub przelot (-)
-            const normalizedType = rule.type === 'PH' ? 'PH' : '-';
-            const duration = normalizedType === '-' ? 0 : Math.max(0, Number(rule.duration || 0));
-            return { type: normalizedType, duration };
-        }
-
-        function computeConnectionPtWait(trainId, stationName, arrivalTime, plannedDepartureTime) {
-            const arrMin = timeToMinutes(arrivalTime);
-            const depMin = timeToMinutes(plannedDepartureTime);
-            let maxWait = 0;
-            let sourceTrain = null;
-
-            (appState.trains || []).forEach(other => {
-                if (!other || other.id === trainId) return;
-                (other.stops || []).forEach(otherStop => {
-                    if (otherStop.station !== stationName) return;
-                    const otherArr = timeToMinutes(otherStop.arrival);
-                    const otherDep = timeToMinutes(otherStop.departure);
-                    const refTime = Math.max(otherArr, otherDep);
-                    // Jeśli inny pociąg przyjeżdża / kończy obsługę na tym posterunku w oknie skomunikowania (do 15 min po przyjeździe)
-                    if (refTime >= arrMin && refTime - arrMin <= 15 && refTime > depMin) {
-                        const wait = refTime - depMin;
-                        if (wait > maxWait) {
-                            maxWait = wait;
-                            sourceTrain = `${other.category} ${other.number}`;
-                        }
+                const ref = doc(cloudDb, ...CLOUD_DOC_PATH);
+                cloudUnsubscribe = onSnapshot(ref, snap => {
+                    if (!snap.exists()) {
+                        setDoc(ref, { ...appState, updatedAt: Date.now() }, { merge: true }).catch(() => {});
+                        return;
                     }
-                });
-            });
+                    const prevMsgLen = (appState.messages || []).length;
+                    isApplyingRemoteState = true;
+                    appState = normalizeLoadedState(snap.data() || {});
+                    ensureDefaultUsers();
+                    ensureStopRules();
+                    localStorage.setItem(STORAGE_KEY, JSON.stringify(appState));
 
-            return { wait: maxWait, sourceTrain };
-        }
-
-        function recalculateAllTrainsFromTracks() {
-            if (!Array.isArray(appState.trains)) return;
-            ensureStopRules();
-            appState.trains.forEach(train => {
-                if (!Array.isArray(train.stops) || train.stops.length === 0) return;
-                const startDep = train.startTime || train.stops[0].departure || '00:00';
-                const serviceType = train.serviceType || 'osobowy';
-                let currentTime = startDep;
-                train.stops.forEach((stop, idx) => {
-                    if (idx === 0) {
-                        stop.stopType = 'PH';
-                        stop.duration = 0;
-                        stop.arrival = startDep;
-                        stop.departure = startDep;
-                        stop.autoPt = false;
-                        stop.ptReason = '';
-                    } else {
-                        const rule = getStopRule(stop.station, serviceType);
-                        const travel = getTrackDuration(train.stops[idx - 1].station, stop.station) ?? 10;
-                        const arrival = addMinutesToTime(currentTime, travel);
-                        const baseDeparture = addMinutesToTime(arrival, rule.duration);
-                        const conn = computeConnectionPtWait(train.id, stop.station, arrival, baseDeparture);
-
-                        if (conn.wait > 0) {
-                            stop.stopType = 'PT';
-                            stop.duration = rule.duration + conn.wait;
-                            stop.arrival = arrival;
-                            stop.departure = addMinutesToTime(baseDeparture, conn.wait);
-                            stop.autoPt = true;
-                            stop.ptReason = `Skomunikowanie z ${conn.sourceTrain} (+${conn.wait}')`;
-                        } else {
-                            stop.stopType = rule.type;
-                            stop.duration = rule.duration;
-                            stop.arrival = arrival;
-                            stop.departure = baseDeparture;
-                            stop.autoPt = false;
-                            stop.ptReason = '';
-                        }
+                    if ((appState.messages || []).length > prevMsgLen) {
+                        const last = appState.messages[appState.messages.length - 1];
+                        if (last && last.toStation === currentDrStation) playTone('receive');
                     }
-                    currentTime = stop.departure;
-                });
-            });
-        }
 
-        function populateStationSelects() {
-            const names = (appState.stations || []).map(s => s.name);
-            const opts = names.map(n => `<option value="${n}">${n}</option>`).join('');
-            const drSel = document.getElementById('dr-station-select');
-            const msgSel = document.getElementById('msg-target-station');
-            const trFrom = document.getElementById('track-from');
-            const trTo = document.getElementById('track-to');
-            const usrSt = document.getElementById('new-user-station');
-
-            if (drSel) {
-                if (!names.includes(currentDrStation) && names.length) currentDrStation = names[0];
-                drSel.innerHTML = opts;
-                drSel.value = currentDrStation;
-            }
-            if (msgSel) {
-                const targetNames = names.filter(n => n !== currentDrStation);
-                msgSel.innerHTML = targetNames.map(n => `<option value="${n}">${n}</option>`).join('');
-            }
-            if (trFrom) trFrom.innerHTML = opts;
-            if (trTo) {
-                trTo.innerHTML = opts;
-                if (names.length > 1) trTo.selectedIndex = 1;
-            }
-            if (usrSt) usrSt.innerHTML = opts;
-            renderRouteStationOptions();
-        }
-
-        function findShortestRoute(start, end) {
-            if (!start || !end) return [];
-            if (start === end) return [start];
-            const queue = [[start]];
-            const visited = new Set([start]);
-            while (queue.length > 0) {
-                const path = queue.shift();
-                const last = path[path.length - 1];
-                const neighbors = getConnectedStations(last);
-                for (const n of neighbors) {
-                    if (n.name === end) return [...path, n.name];
-                    if (!visited.has(n.name)) {
-                        visited.add(n.name);
-                        queue.push([...path, n.name]);
+                    if (currentUser) {
+                        const refreshedUser = appState.users.find(u => u.login.toLowerCase() === currentUser.login.toLowerCase());
+                        if (refreshedUser) currentUser = refreshedUser;
                     }
-                }
-            }
-            return [];
-        }
-
-        function renderRoleTabs() {
-            const nav = document.getElementById('role-tabs');
-            if (!nav || !currentUser) return;
-            const tabs = [];
-            if (currentUser.role === 'admin') {
-                tabs.push({ id: 'admin', label: 'Administrator' }, { id: 'dyzurny', label: 'Dyżurny' }, { id: 'maszynista', label: 'Maszynista' });
-            } else if (currentUser.role === 'dyzurny') {
-                tabs.push({ id: 'dyzurny', label: 'Dyżurny' });
-            } else {
-                tabs.push({ id: 'maszynista', label: 'Maszynista' });
-            }
-            nav.innerHTML = tabs.map(t => `<button type="button" data-tab="${t.id}" onclick="switchTab('${t.id}')" class="px-3 py-1.5 text-xs font-semibold uppercase border border-swdr-border bg-swdr-bg text-slate-300 hover:text-white btn-action">${t.label}</button>`).join('');
-        }
-
-        function switchTab(tabId) {
-            ['dyzurny', 'maszynista', 'admin'].forEach(id => {
-                const el = document.getElementById(`tab-${id}`);
-                if (el) el.classList.toggle('hidden', id !== tabId);
-            });
-            document.querySelectorAll('#role-tabs button').forEach(btn => {
-                const active = btn.dataset.tab === tabId;
-                btn.className = `px-3 py-1.5 text-xs font-semibold uppercase border btn-action ${active ? 'border-swdr-blue bg-swdr-blue text-white shadow-sm shadow-blue-950/60' : 'border-swdr-border bg-swdr-bg text-slate-300 hover:text-white'}`;
-            });
-            renderAllViews();
-        }
-        window.switchTab = switchTab;
-
-        function switchDrSubtab(sub) {
-            currentDrSubtab = sub;
-            document.getElementById('dr-view-station').classList.toggle('hidden', sub !== 'station');
-            document.getElementById('dr-view-all').classList.toggle('hidden', sub !== 'all');
-            document.getElementById('dr-subtab-station').className = `px-3 py-1.5 text-xs font-semibold uppercase border ${sub === 'station' ? 'border-swdr-blue bg-swdr-blue text-white' : 'border-swdr-border bg-swdr-bg text-slate-300'}`;
-            document.getElementById('dr-subtab-all').className = `px-3 py-1.5 text-xs font-semibold uppercase border ${sub === 'all' ? 'border-swdr-blue bg-swdr-blue text-white' : 'border-swdr-border bg-swdr-bg text-slate-300'}`;
-            if (sub === 'all') renderAllRjView();
-        }
-
-        function changeDrStation(station) {
-            currentDrStation = station;
-            populateStationSelects();
-            renderEdrTable();
-            renderMessages();
-        }
-
-        function renderEdrTable() {
-            const label = document.getElementById('dr-current-station-label');
-            const tbody = document.getElementById('edr-table-body');
-            if (label) label.textContent = currentDrStation;
-            if (!tbody) return;
-
-            const rows = [];
-            (appState.trains || []).forEach(train => {
-                (train.stops || []).forEach((stop, idx) => {
-                    if (stop.station === currentDrStation) rows.push({ train, stop, idx });
+                    renderAllViews();
+                    isApplyingRemoteState = false;
+                }, err => {
+                    console.error('Błąd nasłuchu zmian w chmurze:', err);
                 });
-            });
-
-            if (!rows.length) {
-                tbody.innerHTML = `<tr><td colspan="7" class="py-6 text-center text-swdr-muted font-mono">Brak pociągów na tym posterunku.</td></tr>`;
-                return;
+            } catch (err) {
+                console.error('Inicjalizacja chmury nie powiodła się:', err);
             }
-
-            tbody.innerHTML = rows.map(({ train, stop, idx }) => {
-                const delay = Number(stop.delay || 0);
-                const delayCls = delay > 0 ? 'text-swdr-amber font-bold' : 'text-swdr-muted';
-                const isLastStop = idx === (train.stops?.length || 0) - 1;
-                return `
-                    <tr id="edr-row-${train.id}-${idx}" class="hover:bg-swdr-surface/60">
-                        <td class="py-2 px-3 font-mono">
-                            <button type="button" onclick="openTrainRjModal('${train.id}')" class="text-left hover:underline focus:outline-none" title="Kliknij, aby zobaczyć cały rozkład">
-                                <span class="text-blue-400 hover:text-blue-300 font-bold">${train.category} ${train.number}</span>
-                                <span class="text-[10px] text-swdr-muted">(${train.serviceType || 'osobowy'})</span>
-                            </button>
-                        </td>
-                        <td class="py-2 px-2 text-center font-mono text-slate-200">${stop.arrival || '-'}</td>
-                        <td class="py-2 px-2 text-center font-mono" title="${stop.ptReason || ''}">${idx === 0 ? 'START' : (stop.stopType === '-' ? 'przelot' : `${stop.stopType} ${stop.duration}'`)}${stop.autoPt ? ' <span class="text-swdr-amber">[AUTO]</span>' : ''}</td>
-                        <td class="py-2 px-2 text-center font-mono font-bold text-swdr-green">${stop.departure || '-'}</td>
-                        <td class="py-2 px-2 text-center font-mono ${delayCls}">${delay > 0 ? `+${delay}` : '0'}</td>
-                        <td class="py-2 px-2 text-center font-mono">
-                            <input id="act-dep-${train.id}-${idx}" type="text" value="${stop.actualDeparture || ''}" placeholder="HH:MM" class="w-16 bg-swdr-bg border border-swdr-border text-center text-white text-xs px-1 py-0.5 outline-none">
-                        </td>
-                        <td class="py-2 px-3 text-right space-x-1 whitespace-nowrap">
-                            <button type="button" onclick="setNowActualDep('${train.id}', ${idx})" class="px-2 py-1 bg-swdr-surface border border-swdr-border text-[10px] font-mono text-slate-200">TERAZ</button>
-                            <button type="button" onclick="saveActualDep('${train.id}', ${idx})" class="px-2 py-1 bg-swdr-blue text-white text-[10px] font-semibold uppercase">Odj.</button>
-                            ${isLastStop ? `<button type="button" onclick="deleteTrainFromEdr('${train.id}')" class="px-2 py-1 bg-swdr-red hover:bg-red-700 text-white text-[10px] font-semibold uppercase" title="Usuń zakończony rozkład jazdy">Usuń RJ</button>` : ''}
-                        </td>
-                    </tr>
-                `;
-            }).join('');
         }
-
-        function deleteTrainFromEdr(trainId) {
-            const train = (appState.trains || []).find(t => t.id === trainId);
-            if (!train) return;
-            appState.trains = (appState.trains || []).filter(t => t.id !== trainId);
-            saveState();
-            showToast(`Usunięto rozkład jazdy ${train.category} ${train.number}.`, 'info');
-        }
-
-        function setNowActualDep(trainId, idx) {
-            const now = new Date();
-            const hhmm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
-            const input = document.getElementById(`act-dep-${trainId}-${idx}`);
-            if (input) input.value = hhmm;
-        }
-
-        function openTrainRjModal(trainId) {
-            const train = (appState.trains || []).find(t => t.id === trainId);
-            if (!train) return;
-            const modal = document.getElementById('train-rj-modal');
-            const title = document.getElementById('modal-train-title');
-            const subtitle = document.getElementById('modal-train-subtitle');
-            const tbody = document.getElementById('modal-train-stops-body');
-            if (!modal || !tbody) return;
-
-            title.textContent = `${train.category} ${train.number}${train.name ? ` „${train.name}”` : ''}`;
-            const first = train.stops?.[0]?.station || '';
-            const last = train.stops?.[train.stops.length - 1]?.station || '';
-            subtitle.textContent = `Typ: ${train.serviceType || 'osobowy'} • Relacja: ${first} → ${last}`;
-
-            tbody.innerHTML = (train.stops || []).map((s, i) => {
-                const isCurrent = s.station === currentDrStation;
-                const delay = Number(s.delay || 0);
-                return `
-                    <tr class="${isCurrent ? 'bg-blue-500/15' : 'hover:bg-swdr-surface/50'}">
-                        <td class="py-2 px-2 text-swdr-muted">${i + 1}</td>
-                        <td class="py-2 px-3 ${isCurrent ? 'text-blue-300 font-bold' : 'text-white'}">${s.station}${isCurrent ? ' <span class="text-[10px] text-blue-400">(tutaj)</span>' : ''}</td>
-                        <td class="py-2 px-2 text-center">${s.arrival}</td>
-                        <td class="py-2 px-2 text-center" title="${s.ptReason || ''}">${i === 0 ? 'START' : (s.stopType === '-' ? 'przelot' : `${s.stopType} ${s.duration}'`)}${s.autoPt ? ' <span class="text-swdr-amber">[AUTO]</span>' : ''}</td>
-                        <td class="py-2 px-2 text-center text-swdr-green font-bold">${s.departure}</td>
-                        <td class="py-2 px-2 text-center ${delay > 0 ? 'text-swdr-amber font-bold' : 'text-swdr-muted'}">${delay > 0 ? `+${delay}` : '0'}</td>
-                        <td class="py-2 px-2 text-center text-slate-300">${s.actualDeparture || '-'}</td>
-                    </tr>
-                `;
-            }).join('');
-
-            modal.classList.remove('hidden');
-        }
-
-        function closeTrainRjModal() {
-            const modal = document.getElementById('train-rj-modal');
-            if (modal) modal.classList.add('hidden');
-        }
-
-        function saveActualDep(trainId, idx) {
-            const input = document.getElementById(`act-dep-${trainId}-${idx}`);
-            const val = (input?.value || '').trim();
-            if (!/^\d{2}:\d{2}$/.test(val)) {
-                showToast('Podaj godzinę w formacie HH:MM.', 'warning');
-                return;
-            }
-            const train = appState.trains.find(t => t.id === trainId);
-            if (!train || !train.stops[idx]) return;
-            const stop = train.stops[idx];
-            stop.actualDeparture = val;
-            const diff = Math.max(0, timeToMinutes(val) - timeToMinutes(stop.departure));
-            stop.delay = diff;
-            stop.status = 'Odjechał';
-            saveState();
-            const row = document.getElementById(`edr-row-${train.id}-${idx}`);
-            if (row) {
-                row.classList.remove('animate-row-flash');
-                void row.offsetWidth;
-                row.classList.add('animate-row-flash');
-            }
-            showToast(`Zapisano odjazd ${train.category} ${train.number}: ${val} (+${diff})`, 'success');
-        }
-
-        function findTrainConnections() {
-            const list = [];
-            const trains = appState.trains || [];
-            for (let i = 0; i < trains.length; i++) {
-                for (let j = 0; j < trains.length; j++) {
-                    if (i === j) continue;
-                    const a = trains[i], b = trains[j];
-                    (a.stops || []).forEach(sa => {
-                        (b.stops || []).forEach(sb => {
-                            if (sa.station === sb.station) {
-                                const diff = timeToMinutes(sb.departure) - timeToMinutes(sa.arrival);
-                                if (diff >= 3 && diff <= 25) {
-                                    list.push({ station: sa.station, from: `${a.category} ${a.number}`, to: `${b.category} ${b.number}`, diff });
-                                }
-                            }
-                        });
-                    });
-                }
-            }
-            return list;
-        }
-
-        window.renderAllRjView = function() {
-            const container = document.getElementById('all-rj-container');
-            const summary = document.getElementById('all-rj-summary');
-            if (!container) return;
-
-            const q = (document.getElementById('all-rj-search')?.value || '').trim().toLowerCase();
-            const filter = document.getElementById('all-rj-filter')?.value || 'all';
-
-            const filtered = (appState.trains || []).filter(t => {
-                const maxDelay = Math.max(0, ...(t.stops || []).map(s => Number(s.delay || 0)));
-                if (filter === 'delayed' && maxDelay <= 0) return false;
-                if (['osobowy', 'pospieszny', 'towarowy'].includes(filter) && (t.serviceType || 'osobowy') !== filter) return false;
-                if (!q) return true;
-                const hay = `${t.category} ${t.number} ${t.name || ''} ${(t.stops || []).map(s => s.station).join(' ')}`.toLowerCase();
-                return hay.includes(q);
-            });
-
-            const conns = findTrainConnections();
-            if (summary) summary.textContent = `Pociągów: ${filtered.length} • Skomunikowań: ${conns.length}`;
-
-            container.innerHTML = filtered.map(t => {
-                const maxDelay = Math.max(0, ...(t.stops || []).map(s => Number(s.delay || 0)));
-                const trainConns = conns.filter(c => c.from === `${t.category} ${t.number}` || c.to === `${t.category} ${t.number}`);
-                return `
-                    <details class="bg-swdr-panel border border-swdr-border panel-card overflow-hidden">
-                        <summary class="px-4 py-2.5 cursor-pointer flex flex-wrap items-center justify-between gap-2 text-xs font-mono hover:bg-swdr-surface/60 transition-colors">
-                            <div class="flex items-center gap-2">
-                                <span class="text-white font-bold">${t.category} ${t.number}</span>
-                                <span class="px-2 py-0.5 status-pill bg-swdr-bg border border-swdr-border text-[10px] text-swdr-muted">${t.serviceType || 'osobowy'}</span>
-                                ${t.name ? `<span class="text-slate-300">${t.name}</span>` : ''}
-                            </div>
-                            <div class="flex items-center gap-3">
-                                <span class="text-blue-400">${t.stops?.[0]?.station || ''} → ${t.stops?.[t.stops.length - 1]?.station || ''}</span>
-                                <span class="px-2 py-0.5 status-pill text-[10px] border ${maxDelay > 0 ? 'bg-amber-500/10 border-amber-500/30 text-amber-300 font-bold' : 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400'}">${maxDelay > 0 ? `+${maxDelay} min` : 'Planowy'}</span>
-                            </div>
-                        </summary>
-                        <div class="p-3 border-t border-swdr-border space-y-2 bg-swdr-bg/50">
-                            ${trainConns.length ? `<div class="text-[11px] font-mono text-swdr-blue">Skomunikowania: ${trainConns.map(c => `${c.station} (${c.from} → ${c.to}, +${c.diff}')`).join(' • ')}</div>` : ''}
-                            <div class="overflow-x-auto">
-                                <table class="w-full text-left text-xs font-mono">
-                                    <thead><tr class="text-swdr-muted text-[10px] uppercase"><th class="py-1 px-2">Posterunek</th><th class="py-1 px-2 text-center">Przyj.</th><th class="py-1 px-2 text-center">Postój</th><th class="py-1 px-2 text-center">Odj.</th><th class="py-1 px-2 text-center">Opóźn.</th></tr></thead>
-                                    <tbody class="divide-y divide-swdr-border/60">
-                                        ${(t.stops || []).map((s, i) => `<tr><td class="py-1 px-2 text-white">${s.station}</td><td class="py-1 px-2 text-center">${s.arrival}</td><td class="py-1 px-2 text-center" title="${s.ptReason || ''}">${i === 0 ? 'START' : (s.stopType === '-' ? 'przelot' : `${s.stopType} ${s.duration}'`)}${s.autoPt ? ' <span class="text-swdr-amber">[AUTO]</span>' : ''}</td><td class="py-1 px-2 text-center text-swdr-green">${s.departure}</td><td class="py-1 px-2 text-center ${Number(s.delay || 0) > 0 ? 'text-swdr-amber' : 'text-swdr-muted'}">${Number(s.delay || 0) > 0 ? `+${s.delay}` : '0'}</td></tr>`).join('')}
-                                    </tbody>
-                                </table>
-                            </div>
-                        </div>
-                    </details>
-                `;
-            }).join('') || `<div class="bg-swdr-panel border border-swdr-border p-6 text-center text-xs font-mono text-swdr-muted">Brak rozkładów spełniających kryteria.</div>`;
-        };
-
-        function renderMessages() {
-            const list = document.getElementById('messages-list');
-            if (!list) return;
-            const msgs = (appState.messages || []).filter(m => m.toStation === currentDrStation || m.fromStation === currentDrStation);
-            list.innerHTML = msgs.slice(-25).map(m => `
-                <div class="bg-swdr-panel border border-swdr-border p-2 text-xs animate-msg-enter">
-                    <div class="flex items-center justify-between font-mono text-[10px] text-swdr-muted">
-                        <span><strong class="text-swdr-blue">${m.fromStation}</strong> → <strong class="text-white">${m.toStation}</strong> ${m.trainRef ? `• poc. ${m.trainRef}` : ''}</span>
-                        <span>${m.time}</span>
-                    </div>
-                    <div class="text-slate-200 mt-1">${m.text}</div>
-                </div>
-            `).join('') || `<div class="text-center text-xs font-mono text-swdr-muted py-6">Brak telefonogramów</div>`;
-        }
-
-        function switchMasSubtab(sub) {
-            currentMasSubtab = sub;
-            document.getElementById('mas-view-builder').classList.toggle('hidden', sub !== 'builder');
-            document.getElementById('mas-view-rj').classList.toggle('hidden', sub !== 'rj');
-            document.getElementById('mas-subtab-builder').className = `px-3 py-1.5 text-xs font-semibold uppercase border ${sub === 'builder' ? 'border-swdr-blue bg-swdr-blue text-white' : 'border-swdr-border bg-swdr-bg text-slate-300'}`;
-            document.getElementById('mas-subtab-rj').className = `px-3 py-1.5 text-xs font-semibold uppercase border ${sub === 'rj' ? 'border-swdr-blue bg-swdr-blue text-white' : 'border-swdr-border bg-swdr-bg text-slate-300'}`;
-            if (sub === 'rj') renderMasRjView();
-        }
-
-        function renderMasRjView() {
-            const container = document.getElementById('mas-rj-container');
-            const summary = document.getElementById('mas-rj-summary');
-            if (!container) return;
-            const q = (document.getElementById('mas-rj-search')?.value || '').trim().toLowerCase();
-            const onlyMine = Boolean(document.getElementById('mas-rj-only-mine')?.checked);
-
-            const filtered = (appState.trains || []).filter(t => {
-                if (onlyMine && t.createdBy !== currentUser?.login) return false;
-                if (!q) return true;
-                return `${t.category} ${t.number} ${t.name || ''} ${(t.stops || []).map(s => s.station).join(' ')}`.toLowerCase().includes(q);
-            });
-
-            if (summary) summary.textContent = `Rozkładów: ${filtered.length}`;
-            container.innerHTML = filtered.map(t => `
-                <details class="bg-swdr-panel border border-swdr-border">
-                    <summary class="px-4 py-2.5 cursor-pointer flex items-center justify-between text-xs font-mono hover:bg-swdr-surface/50">
-                        <span><strong class="text-white">${t.category} ${t.number}</strong> <span class="text-swdr-muted">[${t.serviceType || 'osobowy'}]</span></span>
-                        <span class="text-swdr-blue">${t.stops?.[0]?.station || ''} → ${t.stops?.[t.stops.length - 1]?.station || ''}</span>
-                    </summary>
-                    <div class="p-3 border-t border-swdr-border text-xs font-mono space-y-1 bg-swdr-bg/50">
-                        ${(t.stops || []).map((s, i) => `<div class="flex justify-between"><span>${i + 1}. ${s.station}</span><span>${i === 0 ? `START ${s.departure}` : `${s.arrival} / ${s.departure} (${s.stopType === '-' ? 'przelot' : `${s.stopType} ${s.duration}'`})`}</span></div>`).join('')}
-                    </div>
-                </details>
-            `).join('') || `<div class="bg-swdr-panel border border-swdr-border p-6 text-center text-xs font-mono text-swdr-muted">Brak rozkładów.</div>`;
-        }
-
-        function renderRouteStationOptions() {
-            const startSel = document.getElementById('route-start-select');
-            const endSel = document.getElementById('route-end-select');
-            if (!startSel || !endSel) return;
-            const names = (appState.stations || []).map(s => s.name);
-            const prevStart = startSel.value;
-            const prevEnd = endSel.value;
-            const opts = names.map(n => `<option value="${n}">${n}</option>`).join('');
-            startSel.innerHTML = opts;
-            endSel.innerHTML = opts;
-            if (names.includes(prevStart)) startSel.value = prevStart;
-            if (names.includes(prevEnd)) endSel.value = prevEnd;
-            else if (names.length > 1) endSel.selectedIndex = names.length - 1;
-        }
-
-        window.recalculateRoutePreview = function() {
-            const tbody = document.getElementById('builder-table-body');
-            const badge = document.getElementById('builder-total-time');
-            const startTime = document.getElementById('train-start-time')?.value || '15:30';
-            const serviceType = document.getElementById('train-service-type')?.value || 'osobowy';
-            const startStation = document.getElementById('route-start-select')?.value || '';
-            const endStation = document.getElementById('route-end-select')?.value || '';
-
-            if (!startStation || !endStation || startStation === endStation) {
-                builderStops = [];
-                tbody.innerHTML = `<tr><td colspan="8" class="py-8 text-center text-swdr-muted font-mono">Wybierz różne stacje: początkową i końcową.</td></tr>`;
-                badge.textContent = 'Stacje: 0';
-                return [];
-            }
-
-            const path = findShortestRoute(startStation, endStation);
-            if (path.length < 2) {
-                builderStops = [];
-                tbody.innerHTML = `<tr><td colspan="8" class="py-8 text-center text-swdr-amber font-mono">Brak połączenia szlakowego między wybranymi stacjami.</td></tr>`;
-                badge.textContent = 'Stacje: 0';
-                return [];
-            }
-
-            builderStops = path.map(station => ({ station, track: '' }));
-
-            let currentTime = startTime;
-            const calculated = builderStops.map((st, idx) => {
-                let travelMin = 0, arrival = currentTime, departure = currentTime, stopType = 'PH', effectiveDuration = 0;
-                if (idx === 0) {
-                    arrival = startTime;
-                    departure = startTime;
-                } else {
-                    const rule = getStopRule(st.station, serviceType);
-                    stopType = rule.type;
-                    effectiveDuration = rule.duration;
-                    travelMin = getTrackDuration(builderStops[idx - 1].station, st.station) ?? 10;
-                    arrival = addMinutesToTime(currentTime, travelMin);
-                    departure = addMinutesToTime(arrival, effectiveDuration);
-                }
-                currentTime = departure;
-                return { station: st.station, travelMin, arrival, stopType, duration: effectiveDuration, departure, track: st.track, delay: 0, actualDeparture: '', status: 'Planowy' };
-            });
-
-            badge.textContent = `Stacje: ${calculated.length} | Koniec: ${currentTime}`;
-            tbody.innerHTML = calculated.map((c, idx) => `
-                <tr class="hover:bg-swdr-surface/60">
-                    <td class="py-2 px-3 font-mono text-swdr-muted">${idx + 1}</td>
-                    <td class="py-2 px-3 text-white font-semibold">${c.station}</td>
-                    <td class="py-2 px-2 text-center font-mono text-swdr-muted">${idx === 0 ? 'START' : `${c.travelMin} min`}</td>
-                    <td class="py-2 px-2 text-center font-mono text-slate-200">${c.arrival}</td>
-                    <td class="py-2 px-2 text-center font-mono">${idx === 0 ? 'START' : (c.stopType === '-' ? 'przelot' : `${c.stopType} ${c.duration}'`)}</td>
-                    <td class="py-2 px-2 text-center font-mono font-bold text-swdr-green">${c.departure}</td>
-                    <td class="py-2 px-2 text-center font-mono text-slate-300">${c.track}</td>
-                    <td class="py-2 px-3 text-right font-mono text-[10px] text-swdr-muted">AUTO</td>
-                </tr>
-            `).join('');
-            return calculated;
-        };
-
-        window.submitTrainToEDR = function() {
-            const category = (document.getElementById('train-category')?.value || '').trim().toUpperCase();
-            const serviceType = document.getElementById('train-service-type')?.value || 'osobowy';
-            const number = (document.getElementById('train-number')?.value || '').trim();
-            const name = (document.getElementById('train-name')?.value || '').trim();
-            const startTime = document.getElementById('train-start-time')?.value || '15:30';
-            if (!category || !number || builderStops.length < 2) {
-                showToast('Podaj kategorię, numer pociągu i min. 2 stacje.', 'warning');
-                return;
-            }
-            const stops = recalculateRoutePreview();
-            const newId = 'trn-' + Date.now();
-            appState.trains.push({
-                id: newId,
-                category,
-                serviceType,
-                number,
-                name,
-                startTime,
-                createdBy: currentUser?.login || 'maszynista',
-                stops
-            });
-            recalculateAllTrainsFromTracks();
-            saveState();
-            showToast(`Wysłano rozkład ${category} ${number} do EDR.`, 'success');
-        };
-
-        function renderAdminStopRules() {
-            const tbody = document.getElementById('admin-stop-rules-body');
-            if (!tbody) return;
-            ensureStopRules();
-            tbody.innerHTML = (appState.stations || []).map(st => {
-                const os = getStopRule(st.name, 'osobowy');
-                const po = getStopRule(st.name, 'pospieszny');
-                const to = getStopRule(st.name, 'towarowy');
-                return `
-                    <tr class="hover:bg-swdr-surface/60">
-                        <td class="py-2 px-3 font-mono font-semibold text-white">${st.name}</td>
-                        <td class="py-2 px-3">
-                            <div class="flex items-center gap-1.5">
-                                <select onchange="updateStopRule('${st.name}', 'osobowy', 'type', this.value)" class="bg-swdr-bg border border-swdr-border text-white font-mono text-xs px-1.5 py-1">
-                                    <option value="PH" ${os.type === 'PH' ? 'selected' : ''}>PH</option>
-                                    <option value="-" ${os.type === '-' ? 'selected' : ''}>przelot</option>
-                                </select>
-                                <input type="number" min="0" max="60" value="${os.duration}" ${os.type === '-' ? 'disabled' : ''} onchange="updateStopRule('${st.name}', 'osobowy', 'duration', this.value)" class="w-14 bg-swdr-bg border border-swdr-border text-white font-mono text-xs px-1.5 py-1 disabled:opacity-40">
-                            </div>
-                        </td>
-                        <td class="py-2 px-3">
-                            <div class="flex items-center gap-1.5">
-                                <select onchange="updateStopRule('${st.name}', 'pospieszny', 'type', this.value)" class="bg-swdr-bg border border-swdr-border text-white font-mono text-xs px-1.5 py-1">
-                                    <option value="PH" ${po.type === 'PH' ? 'selected' : ''}>PH</option>
-                                    <option value="-" ${po.type === '-' ? 'selected' : ''}>przelot</option>
-                                </select>
-                                <input type="number" min="0" max="60" value="${po.duration}" ${po.type === '-' ? 'disabled' : ''} onchange="updateStopRule('${st.name}', 'pospieszny', 'duration', this.value)" class="w-14 bg-swdr-bg border border-swdr-border text-white font-mono text-xs px-1.5 py-1 disabled:opacity-40">
-                            </div>
-                        </td>
-                        <td class="py-2 px-3">
-                            <div class="flex items-center gap-1.5">
-                                <select onchange="updateStopRule('${st.name}', 'towarowy', 'type', this.value)" class="bg-swdr-bg border border-swdr-border text-white font-mono text-xs px-1.5 py-1">
-                                    <option value="PH" ${to.type === 'PH' ? 'selected' : ''}>PH</option>
-                                    <option value="-" ${to.type === '-' ? 'selected' : ''}>przelot</option>
-                                </select>
-                                <input type="number" min="0" max="60" value="${to.duration}" ${to.type === '-' ? 'disabled' : ''} onchange="updateStopRule('${st.name}', 'towarowy', 'duration', this.value)" class="w-14 bg-swdr-bg border border-swdr-border text-white font-mono text-xs px-1.5 py-1 disabled:opacity-40">
-                            </div>
-                        </td>
-                    </tr>
-                `;
-            }).join('');
-        }
-
-        window.updateStopRule = function(stationName, serviceType, field, value) {
-            ensureStopRules();
-            const current = getStopRule(stationName, serviceType);
-            const next = { ...current };
-            if (field === 'type') {
-                next.type = value;
-                if (value === '-') next.duration = 0;
-                else if (next.duration === 0) next.duration = 2;
-            } else {
-                next.duration = Math.max(0, Number(value || 0));
-            }
-            appState.stopRules[stationName][serviceType] = next;
-            recalculateAllTrainsFromTracks();
-            saveState();
-            showToast(`Zaktualizowano regułę ${stationName} (${serviceType}).`, 'info');
-        };
-
-        function renderAdminUsers() {
-            const tbody = document.getElementById('admin-users-tbody');
-            if (!tbody) return;
-            tbody.innerHTML = (appState.users || []).map(u => {
-                const isSelf = currentUser && u.login === currentUser.login;
-                const isConfirm = pendingDeleteLogin === u.login;
-                const showPass = u.role === 'dyzurny' || u.role === 'maszynista';
-                return `
-                    <tr>
-                        <td class="py-2 px-3 font-mono text-white font-semibold">${u.login}</td>
-                        <td class="py-2 px-2 font-mono text-amber-300">${showPass ? (u.passwordHash || '') : '••••••'}</td>
-                        <td class="py-2 px-2 font-mono text-swdr-blue">${u.role}</td>
-                        <td class="py-2 px-2 font-mono text-slate-300">${u.station}</td>
-                        <td class="py-2 px-3 text-right">
-                            ${isSelf ? `<span class="text-[10px] font-mono text-swdr-muted">bieżące</span>` : isConfirm
-                                ? `<button type="button" onclick="confirmDeleteUser('${u.login}')" class="px-2 py-0.5 bg-swdr-red text-white text-[10px] font-semibold uppercase mr-1">Potwierdź</button><button type="button" onclick="cancelDeleteUser()" class="px-2 py-0.5 bg-swdr-surface text-slate-200 text-[10px] uppercase">Anuluj</button>`
-                                : `<button type="button" onclick="askDeleteUser('${u.login}')" class="text-swdr-red hover:underline text-[11px] font-semibold">Usuń</button>`}
-                        </td>
-                    </tr>
-                `;
-            }).join('');
-        }
-
-        function askDeleteUser(login) { pendingDeleteLogin = login; renderAdminUsers(); }
-        function cancelDeleteUser() { pendingDeleteLogin = null; renderAdminUsers(); }
-        function confirmDeleteUser(login) {
-            appState.users = (appState.users || []).filter(u => u.login !== login);
-            pendingDeleteLogin = null;
-            saveState();
-            showToast(`Usunięto konto ${login}.`, 'info');
-        }
-
-        function renderAdminTracks() {
-            const list = document.getElementById('admin-tracks-list');
-            if (!list) return;
-            const tracks = appState.tracks || [];
-            if (!tracks.length) {
-                list.innerHTML = `<div class="p-3 text-xs font-mono text-swdr-muted text-center">Brak zdefiniowanych szlaków.</div>`;
-                return;
-            }
-            list.innerHTML = tracks.map(t => `
-                <div class="px-3 py-2 flex items-center justify-between text-xs font-mono">
-                    <span class="text-slate-200">${t.from} ↔ ${t.to} <strong class="text-swdr-blue">(${t.duration} min)</strong></span>
-                    <button type="button" onclick="deleteTrack('${t.id}')" class="text-swdr-red hover:underline text-[11px] font-semibold">Usuń</button>
-                </div>
-            `).join('');
-        }
-
-        function renderAdminStations() {
-            const list = document.getElementById('admin-stations-list');
-            if (!list) return;
-            const stations = appState.stations || [];
-            if (!stations.length) {
-                list.innerHTML = `<div class="p-3 text-xs font-mono text-swdr-muted text-center">Brak zdefiniowanych posterunków.</div>`;
-                return;
-            }
-            list.innerHTML = stations.map(s => `
-                <div class="px-3 py-2 flex items-center justify-between text-xs font-mono">
-                    <span class="text-white">${s.name}</span>
-                    <button type="button" onclick="deleteStation('${s.name.replace(/'/g, "\\'")}')" class="text-swdr-red hover:underline text-[11px] font-semibold">Usuń</button>
-                </div>
-            `).join('');
-        }
-
-        window.deleteStation = function(stationName) {
-            appState.stations = (appState.stations || []).filter(s => s.name !== stationName);
-            appState.tracks = (appState.tracks || []).filter(t => t.from !== stationName && t.to !== stationName);
-            if (appState.stopRules && appState.stopRules[stationName]) delete appState.stopRules[stationName];
-            recalculateAllTrainsFromTracks();
-            saveState();
-            showToast(`Usunięto posterunek ${stationName}.`, 'info');
-        };
-
-        window.deleteTrack = function(trackId) {
-            appState.tracks = (appState.tracks || []).filter(t => t.id !== trackId);
-            recalculateAllTrainsFromTracks();
-            saveState();
-            showToast('Usunięto szlak.', 'info');
-        };
-
-        function toggleNewUserStationField() {
-            const role = document.getElementById('new-user-role')?.value;
-            const stSel = document.getElementById('new-user-station');
-            if (!stSel) return;
-            const needsStation = role === 'dyzurny';
-            stSel.disabled = !needsStation;
-            stSel.title = needsStation ? 'Przypisany posterunek dyżurnego' : 'Posterunek dotyczy tylko dyżurnego';
-        }
-        window.toggleNewUserStationField = toggleNewUserStationField;
-
-        function renderAdminPanel() {
-            renderAdminStations();
-            renderAdminTracks();
-            renderAdminUsers();
-            renderAdminStopRules();
-            toggleNewUserStationField();
-        }
-
-        function renderAllViews() {
-            populateStationSelects();
-            renderEdrTable();
-            renderMessages();
-            renderAllRjView();
-            renderMasRjView();
-            recalculateRoutePreview();
-            renderAdminPanel();
-        }
-
-        function logout() {
-            currentUser = null;
-            document.getElementById('app-shell').classList.add('hidden');
-            document.getElementById('login-screen').classList.remove('hidden');
-        }
-
-        document.getElementById('login-form').addEventListener('submit', e => {
-            e.preventDefault();
-            ensureDefaultUsers();
-            const login = document.getElementById('login-username').value.trim();
-            const password = document.getElementById('login-password').value;
-            const user = appState.users.find(u => u.login.toLowerCase() === login.toLowerCase() && u.passwordHash === password);
-            if (!user) {
-                showToast('Nieprawidłowy login lub hasło.', 'error');
-                return;
-            }
-            currentUser = user;
-            currentDrStation = user.station || appState.stations[0]?.name || 'Bydgoszcz Główna';
-            document.getElementById('login-screen').classList.add('hidden');
-            document.getElementById('app-shell').classList.remove('hidden');
-            document.getElementById('session-info').textContent = `${user.login} • ${user.role.toUpperCase()} • ${currentDrStation}`;
-            renderRoleTabs();
-            switchTab(user.role === 'admin' ? 'admin' : user.role === 'dyzurny' ? 'dyzurny' : 'maszynista');
-        });
-
-        document.getElementById('message-form').addEventListener('submit', e => {
-            e.preventDefault();
-            const toStation = document.getElementById('msg-target-station').value;
-            const trainRef = document.getElementById('msg-train-ref').value.trim();
-            const text = document.getElementById('msg-text').value.trim();
-            if (!text || !toStation) return;
-            if (toStation === currentDrStation) {
-                showToast('Nie możesz wysłać telefonogramu do własnego posterunku.', 'warning');
-                return;
-            }
-            const now = new Date();
-            const time = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
-            appState.messages.push({ id: 'msg-' + Date.now(), fromStation: currentDrStation, toStation, trainRef, text, time });
-            document.getElementById('msg-text').value = '';
-            playTone('send');
-            saveState();
-        });
-
-        document.getElementById('add-station-form').addEventListener('submit', e => {
-            e.preventDefault();
-            const input = document.getElementById('new-station-name');
-            const name = input.value.trim();
-            if (!name) return;
-            if (!appState.stations.some(s => s.name.toLowerCase() === name.toLowerCase())) {
-                appState.stations.push({ name });
-                ensureStopRules();
-                input.value = '';
-                saveState();
-                showToast(`Dodano posterunek ${name}.`, 'success');
-            }
-        });
-
-        document.getElementById('add-track-form').addEventListener('submit', e => {
-            e.preventDefault();
-            const from = document.getElementById('track-from').value;
-            const to = document.getElementById('track-to').value;
-            const duration = Math.max(1, Number(document.getElementById('track-duration').value || 10));
-            if (from === to) {
-                showToast('Wybierz dwa różne posterunki.', 'warning');
-                return;
-            }
-            appState.tracks.push({ id: 'trk-' + Date.now(), from, to, duration });
-            recalculateAllTrainsFromTracks();
-            saveState();
-            showToast(`Dodano szlak ${from} ↔ ${to} (${duration} min).`, 'success');
-        });
-
-        document.getElementById('create-user-form').addEventListener('submit', e => {
-            e.preventDefault();
-            const login = document.getElementById('new-user-login').value.trim();
-            const passwordHash = document.getElementById('new-user-password').value;
-            const role = document.getElementById('new-user-role').value;
-            const station = role === 'dyzurny' ? document.getElementById('new-user-station').value : '-';
-            if (!login || !passwordHash) return;
-            if (appState.users.some(u => u.login.toLowerCase() === login.toLowerCase())) {
-                showToast('Taki login już istnieje.', 'warning');
-                return;
-            }
-            appState.users.push({ login, passwordHash, role, station });
-            e.target.reset();
-            toggleNewUserStationField();
-            saveState();
-            showToast(`Utworzono konto ${login} (${role}).`, 'success');
-        });
-
-        window.addEventListener('storage', e => {
-            if (e.key === STORAGE_KEY) {
-                const prevLen = (appState.messages || []).length;
-                appState = loadState();
-                if ((appState.messages || []).length > prevLen) {
-                    const last = appState.messages[appState.messages.length - 1];
-                    if (last && last.toStation === currentDrStation) playTone('receive');
-                }
-                renderAllViews();
-            }
-        });
-
-        setInterval(() => {
-            const el = document.getElementById('clock-display');
-            if (el) el.textContent = new Date().toTimeString().slice(0, 8);
-        }, 1000);
-
+// ... existing code ... -->
         ensureDefaultUsers();
         ensureStopRules();
         updateSoundButton();
         populateStationSelects();
         recalculateRoutePreview();
+        initCloudSync();
     </script>
 </body>
 </html>
