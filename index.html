@@ -138,7 +138,10 @@
                 </span>
             </div>
             <div id="cloud-status-banner" class="text-[11px] font-mono px-3 py-2 rounded bg-swdr-bg border border-swdr-border text-amber-300 flex items-center justify-between gap-2">
-                <span id="cloud-status-text">Chmura: tryb lokalny (tylko ta przeglądarka)</span>
+                <div class="min-w-0">
+                    <div id="cloud-status-text">Chmura: tryb lokalny (tylko ta przeglądarka)</div>
+                    <div id="cloud-sync-debug" class="text-[10px] text-swdr-muted mt-0.5 truncate">Konta: 3 • Synchronizacja: oczekiwanie...</div>
+                </div>
                 <button type="button" onclick="openFirebaseConfigModal()" class="underline text-blue-400 hover:text-blue-300 whitespace-nowrap">Konfiguruj</button>
             </div>
             <form id="login-form" class="space-y-4">
@@ -497,7 +500,12 @@
         function setCloudStatus(message, tone = 'amber') {
             const textEl = document.getElementById('cloud-status-text');
             const bannerEl = document.getElementById('cloud-status-banner');
+            const debugEl = document.getElementById('cloud-sync-debug');
             if (textEl) textEl.textContent = message;
+            if (debugEl && typeof state !== 'undefined' && Array.isArray(state.users)) {
+                const logins = state.users.map(u => u.login).join(', ');
+                debugEl.textContent = `Konta (${state.users.length}): ${logins}`;
+            }
             if (bannerEl) {
                 const toneClasses = {
                     green: 'text-emerald-300 border-emerald-500/40 bg-emerald-950/30',
@@ -1397,7 +1405,7 @@
                                 const evt = JSON.parse(line);
                                 if (evt && evt.event === 'message' && evt.message) {
                                     const env = JSON.parse(evt.message);
-                                    if (env && env.payload && Number(env.updatedAt || 0) > Number(latestEnvelope?.updatedAt || 0)) {
+                                    if (env && env.payload && Number(env.updatedAt || 0) >= Number(latestEnvelope?.updatedAt || 0)) {
                                         latestEnvelope = env;
                                     }
                                 }
@@ -1405,6 +1413,7 @@
                         }
                         if (latestEnvelope?.payload) {
                             applyCloudPayload(latestEnvelope.payload, Number(latestEnvelope.updatedAt || 0), true);
+                            setCloudStatus('Chmura: LIVE (ntfy.sh — bez 2SV)', 'green');
                         }
                     }
                 } catch (_) {}
@@ -1498,6 +1507,7 @@
             document.getElementById('new-user-login').value = '';
             document.getElementById('new-user-password').value = '';
             renderAdmin();
+            setCloudStatus('Chmura: LIVE (ntfy.sh — bez 2SV)', 'green');
             showToast(`Utworzono konto ${login}`, 'success');
         });
 
