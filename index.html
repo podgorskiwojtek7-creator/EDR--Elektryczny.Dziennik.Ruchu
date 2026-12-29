@@ -433,19 +433,15 @@
         const FIREBASE_CONFIG_KEY = 'edr_kolejowy_rp_firebase_config_v1';
         const SYNC_CHANNEL_NAME = 'edr_kolejowy_rp_live_sync_v1';
         const DEFAULT_FIREBASE_CONFIG = null;
+        const DEFAULT_KVDB_BUCKET = 'Fd55uogXyxYdnXJvnyN8Xo';
+        const KVDB_STATE_KEY = 'edr_kolejowy_rp_shared_state_v2';
         const CLOUD_DOC_PATH = ['artifacts', typeof __app_id !== 'undefined' ? __app_id : 'default-app-id', 'public', 'data', 'edr_state', 'shared'];
 
-        function setCloudStatus(text, tone = 'amber') {
-            const el = document.getElementById('cloud-status-text');
-            const banner = document.getElementById('cloud-status-banner');
-            if (el) el.textContent = text;
-            if (banner) {
-                banner.className = 'text-[11px] font-mono px-3 py-2 rounded bg-swdr-bg border flex items-center justify-between gap-2 ' + (
-                    tone === 'green' ? 'border-emerald-500/40 text-emerald-300' :
-                    tone === 'red' ? 'border-red-500/40 text-red-300' :
-                    'border-amber-500/40 text-amber-300'
-                );
-            }
+        function getKvdbStateUrl() {
+            const bucket = (DEFAULT_KVDB_BUCKET || '').trim();
+            if (!bucket) return '';
+            return `https://kvdb.io/${encodeURIComponent(bucket)}/${encodeURIComponent(KVDB_STATE_KEY)}`;
+        }
         }
 
         function getFirebaseConfig() {
@@ -630,14 +626,38 @@
         }
 
         function scheduleCloudSave() {
-            if (isApplyingCloudState || !cloudDb || !cloudDocRef) return;
+            if (isApplyingCloudState) return;
             if (cloudSaveTimer) clearTimeout(cloudSaveTimer);
             cloudSaveTimer = setTimeout(async () => {
+                const now = Date.now();
+                lastSavedUpdatedAt = now;
+                lastAppliedUpdatedAt = now;
+                const envelope = JSON.stringify({
+                    updatedAt: now,
+                    payload: JSON.stringify(state)
+                });
+
+                const kvdbUrl = getKvdbStateUrl();
+                if (kvdbUrl) {
+                    try {
+                        const res = await fetch(kvdbUrl, {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+                            body: envelope
+                        });
+                        if (res.ok && !cloudDb) {
+                            setCloudStatus('Chmura: LIVE (kvdb.io — bez 2SV)', 'green');
+                        }
+                    } catch (_) {
+                        if (!cloudDb) {
+                            setCloudStatus('Chmura: błąd zapisu kvdb.io (tryb lokalny)', 'red');
+                        }
+                    }
+                }
+
+                if (!cloudDb || !cloudDocRef) return;
                 try {
                     const { setDoc } = await import('https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js');
-                    const now = Date.now();
-                    lastSavedUpdatedAt = now;
-                    lastAppliedUpdatedAt = now;
                     await setDoc(cloudDocRef, {
                         updatedAt: now,
                         payload: JSON.stringify(state)
@@ -703,7 +723,25 @@
         function startCloudPolling() {
             if (cloudPollTimer) clearInterval(cloudPollTimer);
             cloudPollTimer = setInterval(async () => {
-                if (!cloudDb || !cloudDocRef || isApplyingCloudState) return;
+                if (isApplyingCloudState) return;
+
+                const kvdbUrl = getKvdbStateUrl();
+                if (kvdbUrl && !cloudDb) {
+                    try {
+                        const res = await fetch(`${kvdbUrl}?t=${Date.now()}`, { cache: 'no-store' });
+                        if (res.ok) {
+                            const rawText = await res.text();
+                            const parsed = JSON.parse(rawText);
+                            const updatedAt = Number(parsed?.updatedAt || 0);
+                            if (parsed?.payload && updatedAt > lastAppliedUpdatedAt && updatedAt !== lastSavedUpdatedAt) {
+                                applyCloudPayload(parsed.payload, updatedAt);
+                            }
+                            setCloudStatus('Chmura: LIVE (kvdb.io — bez 2SV)', 'green');
+                        }
+                    } catch (_) {}
+                }
+
+                if (!cloudDb || !cloudDocRef) return;
                 try {
                     const { getDoc } = await import('https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js');
                     const snap = await getDoc(cloudDocRef);
@@ -718,10 +756,46 @@
             }, 2500);
         }
 
+        async function initKvdbSync() {
+            const kvdbUrl = getKvdbStateUrl();
+            if (!kvdbUrl) return false;
+
+            setCloudStatus('Chmura: łączenie z kvdb.io...', 'amber');
+            try {
+                const res = await fetch(`${kvdbUrl}?t=${Date.now()}`, { cache: 'no-store' });
+                if (res.ok) {
+                    const rawText = await res.text();
+                    const parsed = JSON.parse(rawText);
+                    if (parsed?.payload) {
+                        applyCloudPayload(parsed.payload, Number(parsed?.updatedAt || 0));
+                    }
+                } else {
+                    const now = Date.now();
+                    lastSavedUpdatedAt = now;
+                    lastAppliedUpdatedAt = now;
+                    await fetch(kvdbUrl, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+                        body: JSON.stringify({ updatedAt: now, payload: JSON.stringify(state) })
+                    });
+                }
+                startCloudPolling();
+                setCloudStatus('Chmura: LIVE (kvdb.io — bez 2SV)', 'green');
+                return true;
+            } catch (_) {
+                startCloudPolling();
+                setCloudStatus('Chmura: kvdb.io niedostępne (tryb lokalny)', 'red');
+                return false;
+            }
+        }
+
         async function initCloudSync() {
             const cfg = getFirebaseConfig();
             if (!cfg || !cfg.apiKey || !cfg.projectId) {
-                setCloudStatus('Chmura: tryb lokalny (tylko ta przeglądarka)', 'amber');
+                const kvdbReady = await initKvdbSync();
+                if (!kvdbReady) {
+                    setCloudStatus('Chmura: tryb lokalny (tylko ta przeglądarka)', 'amber');
+                }
                 return;
             }
 
