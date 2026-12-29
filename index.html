@@ -1355,6 +1355,54 @@
             if (stationSel) stationSel.disabled = role !== 'dyzurny';
         }
 
+        function deleteUser(login) {
+            const normalized = (login || '').trim().toLowerCase();
+            if (!normalized || normalized === 'admin') {
+                showToast('Nie można usunąć konta admin.', 'error');
+                return;
+            }
+            const beforeCount = state.users.length;
+            state.users = state.users.filter(u => (u.login || '').trim().toLowerCase() !== normalized);
+            if (state.users.length === beforeCount) {
+                showToast('Nie znaleziono konta do usunięcia.', 'error');
+                return;
+            }
+            saveState();
+            renderAdmin();
+            showToast(`Usunięto konto ${login}`, 'success');
+        }
+
+        function deleteStation(name) {
+            if (!name) return;
+            state.stations = state.stations.filter(s => s !== name);
+            delete state.stopRules[name];
+            saveState();
+            renderAdmin();
+            showToast(`Usunięto posterunek ${name}`, 'success');
+        }
+
+        function deleteTrack(trackId) {
+            if (!trackId) return;
+            state.tracks = state.tracks.filter(t => t.id !== trackId);
+            saveState();
+            renderAdmin();
+            showToast('Usunięto szlak', 'success');
+        }
+
+        function updateStopRule(station, serviceType, value) {
+            if (!station || !serviceType) return;
+            if (!state.stopRules[station]) {
+                state.stopRules[station] = { osobowy: 0, pospieszny: 0, towarowy: 0 };
+            }
+            state.stopRules[station][serviceType] = Math.max(0, Number(value) || 0);
+            saveState();
+        }
+
+        window.deleteUser = deleteUser;
+        window.deleteStation = deleteStation;
+        window.deleteTrack = deleteTrack;
+        window.updateStopRule = updateStopRule;
+
         function renderAdmin() {
             const stationsList = document.getElementById('admin-stations-list');
             const fromSel = document.getElementById('track-from');
