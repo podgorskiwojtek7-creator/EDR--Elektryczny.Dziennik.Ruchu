@@ -72,29 +72,6 @@
     <!-- TOAST -->
     <div id="toast-container" class="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-sm"></div>
 
-    <!-- MODAL: KONFIGURACJA FIREBASE -->
-    <div id="firebase-config-modal" class="hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4" onclick="if (event.target === this) closeFirebaseConfigModal()">
-        <div class="w-full max-w-lg bg-swdr-panel border border-swdr-border panel-card overflow-hidden">
-            <div class="px-4 py-3 border-b border-swdr-border bg-swdr-surface/80 flex items-center justify-between gap-2">
-                <div>
-                    <h3 class="text-sm font-bold text-white font-mono">Konfiguracja Firebase (Chmura)</h3>
-                    <div class="text-[11px] font-mono text-swdr-muted mt-0.5">Wklej JSON konfiguracji projektu lub wyczyść tryb chmury</div>
-                </div>
-                <button type="button" onclick="closeFirebaseConfigModal()" class="px-2.5 py-1 bg-swdr-bg border border-swdr-border text-xs font-mono text-slate-300 hover:text-white btn-action">Zamknij</button>
-            </div>
-            <div class="p-4 space-y-3">
-                <textarea id="firebase-config-input" rows="7" class="w-full bg-swdr-bg border border-swdr-border control-input text-white font-mono text-xs p-3 outline-none focus:border-blue-500" placeholder='{"apiKey":"","authDomain":"","projectId":"","appId":""}'></textarea>
-                <div class="flex flex-wrap items-center justify-between gap-2">
-                    <button type="button" onclick="clearFirebaseConfig()" class="px-3 py-1.5 rounded bg-red-950/60 hover:bg-red-900/70 border border-red-500/40 text-red-200 text-xs font-mono">Wyłącz chmurę</button>
-                    <div class="flex items-center gap-2">
-                        <button type="button" onclick="closeFirebaseConfigModal()" class="px-3 py-1.5 rounded bg-swdr-bg border border-swdr-border text-slate-300 text-xs font-mono">Anuluj</button>
-                        <button type="button" onclick="saveFirebaseConfigFromModal()" class="px-3 py-1.5 rounded bg-swdr-blue hover:bg-blue-500 text-white text-xs font-semibold font-mono">Zapisz i połącz</button>
-                    </div>
-                </div>
-            </div>
-        </div>
-    </div>
-
     <!-- MODAL: PEŁNY ROZKŁAD POCIĄGU (Z EDR) -->
     <div id="train-rj-modal" class="hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4" onclick="if (event.target === this) closeTrainRjModal()">
         <div class="w-full max-w-2xl bg-swdr-panel border border-swdr-border panel-card overflow-hidden">
@@ -136,13 +113,6 @@
                 <span class="font-mono text-[10px] px-2.5 py-1 status-pill bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 flex items-center gap-1.5">
                     <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-soft-pulse"></span>ONLINE
                 </span>
-            </div>
-            <div id="cloud-status-banner" class="text-[11px] font-mono px-3 py-2 rounded bg-swdr-bg border border-swdr-border text-amber-300 flex items-center justify-between gap-2">
-                <div class="min-w-0">
-                    <div id="cloud-status-text">Chmura: tryb lokalny (tylko ta przeglądarka)</div>
-                    <div id="cloud-sync-debug" class="text-[10px] text-swdr-muted mt-0.5 truncate">Konta: 3 • Synchronizacja: oczekiwanie...</div>
-                </div>
-                <button type="button" onclick="openFirebaseConfigModal()" class="underline text-blue-400 hover:text-blue-300 whitespace-nowrap">Konfiguruj</button>
             </div>
             <form id="login-form" class="space-y-4">
                 <div>
@@ -431,579 +401,857 @@
     </div>
 
     <script>
-        const STORAGE_KEY = 'edr_kolejowy_rp_state_v2';
+        const STORAGE_KEY = 'edr_kolejowy_rp_state_v1';
         const SOUND_KEY = 'edr_kolejowy_rp_sound_v1';
-        const FIREBASE_CONFIG_KEY = 'edr_kolejowy_rp_firebase_config_v1';
-        const SYNC_CHANNEL_NAME = 'edr_kolejowy_rp_live_sync_v1';
-        const DEFAULT_FIREBASE_CONFIG = null;
-        const DEFAULT_NTFY_TOPIC = 'edr-kolejowy-rp-live-v1';
-        const NTFY_BASE_URL = 'https://ntfy.sh';
-        const CLOUD_DOC_PATH = ['artifacts', typeof __app_id !== 'undefined' ? __app_id : 'default-app-id', 'public', 'data', 'edr_state', 'shared'];
-
-        function getNtfyTopicUrl() {
-            const topic = (DEFAULT_NTFY_TOPIC || '').trim();
-            if (!topic) return '';
-            return `${NTFY_BASE_URL}/${encodeURIComponent(topic)}`;
-        }
-
-        function getFirebaseConfig() {
-            if (typeof __firebase_config !== 'undefined' && __firebase_config) {
-                try {
-                    return typeof __firebase_config === 'string'
-                        ? JSON.parse(__firebase_config)
-                        : __firebase_config;
-                } catch (_) {}
-            }
-            if (DEFAULT_FIREBASE_CONFIG && DEFAULT_FIREBASE_CONFIG.apiKey && DEFAULT_FIREBASE_CONFIG.projectId) {
-                return DEFAULT_FIREBASE_CONFIG;
-            }
-            try {
-                const raw = localStorage.getItem(FIREBASE_CONFIG_KEY);
-                return raw ? JSON.parse(raw) : null;
-            } catch (_) {
-                return null;
-            }
-        }
-
-        function openFirebaseConfigModal() {
-            const modal = document.getElementById('firebase-config-modal');
-            const textarea = document.getElementById('firebase-config-input');
-            const current = getFirebaseConfig();
-            if (textarea) {
-                textarea.value = current
-                    ? JSON.stringify(current, null, 2)
-                    : JSON.stringify({ apiKey: '', authDomain: '', projectId: '', appId: '' }, null, 2);
-            }
-            if (modal) {
-                modal.classList.remove('hidden');
-            }
-        }
-
-        function closeFirebaseConfigModal() {
-            const modal = document.getElementById('firebase-config-modal');
-            if (modal) {
-                modal.classList.add('hidden');
-            }
-        }
-
-        function clearFirebaseConfig() {
-            try {
-                localStorage.removeItem(FIREBASE_CONFIG_KEY);
-            } catch (_) {}
-            cloudDb = null;
-            cloudDocRef = null;
-            setCloudStatus('Chmura: tryb lokalny (tylko ta przeglądarka)', 'amber');
-            closeFirebaseConfigModal();
-            if (typeof initCloudSync === 'function') {
-                initCloudSync();
-            } else if (typeof initKvdbSync === 'function') {
-                initKvdbSync();
-            }
-            if (typeof showToast === 'function') {
-                showToast('Wyłączono konfigurację Firebase. Aktywny kanał LIVE.', 'info');
-            }
-        }
-
-        function setCloudStatus(message, tone = 'amber') {
-            const textEl = document.getElementById('cloud-status-text');
-            const bannerEl = document.getElementById('cloud-status-banner');
-            const debugEl = document.getElementById('cloud-sync-debug');
-            if (textEl) textEl.textContent = message;
-            if (debugEl && typeof state !== 'undefined' && Array.isArray(state.users)) {
-                const logins = state.users.map(u => u.login).join(', ');
-                debugEl.textContent = `Konta (${state.users.length}): ${logins}`;
-            }
-            if (bannerEl) {
-                const toneClasses = {
-                    green: 'text-emerald-300 border-emerald-500/40 bg-emerald-950/30',
-                    red: 'text-red-300 border-red-500/40 bg-red-950/30',
-                    amber: 'text-amber-300 border-swdr-border bg-swdr-bg'
-                };
-                bannerEl.className = `text-[11px] font-mono px-3 py-2 rounded border flex items-center justify-between gap-2 ${toneClasses[tone] || toneClasses.amber}`;
-            }
-        }
-
-        window.setCloudStatus = setCloudStatus;
-
-        function saveFirebaseConfigFromModal() {
-            const textarea = document.getElementById('firebase-config-input');
-            const raw = textarea ? textarea.value.trim() : '';
-            if (!raw) {
-                clearFirebaseConfig();
-                return;
-            }
-            try {
-                const parsed = JSON.parse(raw);
-                if (!parsed || !parsed.apiKey || !parsed.projectId) {
-                    try { localStorage.removeItem(FIREBASE_CONFIG_KEY); } catch (_) {}
-                    if (typeof showToast === 'function') {
-                        showToast('Niepełny JSON Firebase — wyczyszczono i zostawiono LIVE.', 'info');
-                    }
-                    closeFirebaseConfigModal();
-                    initCloudSync();
-                    return;
-                }
-                try {
-                    localStorage.setItem(FIREBASE_CONFIG_KEY, JSON.stringify(parsed));
-                } catch (_) {}
-                closeFirebaseConfigModal();
-                if (typeof showToast === 'function') {
-                    showToast('Zapisano konfigurację Firebase. Łączenie...', 'success');
-                }
-                if (typeof initCloudSync === 'function') {
-                    initCloudSync();
-                }
-            } catch (_) {
-                if (typeof showToast === 'function') {
-                    showToast('Niepoprawny JSON konfiguracji Firebase.', 'error');
-                }
-            }
-        }
-
-        window.openFirebaseConfigModal = openFirebaseConfigModal;
-        window.closeFirebaseConfigModal = closeFirebaseConfigModal;
-        window.clearFirebaseConfig = clearFirebaseConfig;
-        window.saveFirebaseConfigFromModal = saveFirebaseConfigFromModal;
 
         const DEFAULT_DATA = {
             users: [
-                { login: 'admin', password: '123', role: 'admin', station: '' },
-                { login: 'dyzurny', password: '123', role: 'dyzurny', station: 'Gdańsk Główny' },
-                { login: 'maszynista', password: '123', role: 'maszynista', station: '' }
+                { login: 'admin', passwordHash: 'admin123', role: 'admin', station: 'Bydgoszcz Główna' },
+                { login: 'Hydrant40766', passwordHash: 'Pies1234', role: 'admin', station: 'Bydgoszcz Główna' },
+                { login: 'dyzurny', passwordHash: 'dr123', role: 'dyzurny', station: 'Bydgoszcz Główna' },
+                { login: 'maszynista', passwordHash: 'mas123', role: 'maszynista', station: 'Bydgoszcz Główna' }
             ],
-            stations: ['Gdańsk Główny', 'Tczew', 'Malbork', 'Iława Główna'],
+            stations: [
+                { name: 'Bydgoszcz Główna' },
+                { name: 'Maksymilianowo' },
+                { name: 'Pruszcz Bagienica' },
+                { name: 'Tuchola' },
+                { name: 'Szczecinek' }
+            ],
             tracks: [
-                { id: 't1', from: 'Gdańsk Główny', to: 'Tczew', duration: 25 },
-                { id: 't2', from: 'Tczew', to: 'Malbork', duration: 18 },
-                { id: 't3', from: 'Malbork', to: 'Iława Główna', duration: 35 }
+                { id: 'trk-1', from: 'Bydgoszcz Główna', to: 'Maksymilianowo', duration: 9 },
+                { id: 'trk-2', from: 'Maksymilianowo', to: 'Pruszcz Bagienica', duration: 16 },
+                { id: 'trk-3', from: 'Pruszcz Bagienica', to: 'Tuchola', duration: 14 },
+                { id: 'trk-4', from: 'Tuchola', to: 'Szczecinek', duration: 28 }
             ],
-            stopRules: {
-                'Gdańsk Główny': { osobowy: 2, pospieszny: 2, towarowy: 0 },
-                'Tczew': { osobowy: 1, pospieszny: 1, towarowy: 0 },
-                'Malbork': { osobowy: 1, pospieszny: 1, towarowy: 0 },
-                'Iława Główna': { osobowy: 2, pospieszny: 2, towarowy: 0 }
-            },
             trains: [],
+            stopRules: {
+                'Bydgoszcz Główna': {
+                    osobowy: { type: 'PH', duration: 2 },
+                    pospieszny: { type: 'PH', duration: 3 },
+                    towarowy: { type: '-', duration: 0 }
+                },
+                'Maksymilianowo': {
+                    osobowy: { type: 'PH', duration: 1 },
+                    pospieszny: { type: '-', duration: 0 },
+                    towarowy: { type: 'PT', duration: 4 }
+                },
+            },
             messages: []
         };
 
-        let state = loadState();
+        let appState = loadState();
         let currentUser = null;
-        let currentDrStation = state.stations[0] || '';
+        let currentDrStation = DEFAULT_DATA.stations[0].name;
         let currentDrSubtab = 'station';
         let currentMasSubtab = 'builder';
-        let soundEnabled = (localStorage.getItem(SOUND_KEY) !== 'false');
-
-        let cloudDb = null;
-        let cloudDocRef = null;
-        let cloudUnsubscribe = null;
-        let isApplyingCloudState = false;
-        let cloudSaveTimer = null;
-        let broadcastChannel = null;
-        let cloudPollTimer = null;
-        let lastAppliedUpdatedAt = 0;
-        let lastSavedUpdatedAt = 0;
-        let ntfyEventSource = null;
-
-        function initLocalLiveSync() {
-            try {
-                if ('BroadcastChannel' in window) {
-                    if (broadcastChannel) broadcastChannel.close();
-                    broadcastChannel = new BroadcastChannel(SYNC_CHANNEL_NAME);
-                    broadcastChannel.onmessage = (event) => {
-                        if (event && event.data && event.data.payload) {
-                            applyCloudPayload(event.data.payload);
-                        }
-                    };
-                }
-            } catch (_) {}
-
-            window.addEventListener('storage', (event) => {
-                if (event.key === STORAGE_KEY && event.newValue && !isApplyingCloudState) {
-                    applyCloudPayload(event.newValue);
-                }
-            });
-        }
+        let builderStops = [];
+        let pendingDeleteLogin = null;
+        let soundEnabled = localStorage.getItem(SOUND_KEY) !== 'false';
+        let audioCtx = null;
 
         function loadState() {
             try {
                 const raw = localStorage.getItem(STORAGE_KEY);
-                if (!raw) return structuredClone(DEFAULT_DATA);
+                if (!raw) return JSON.parse(JSON.stringify(DEFAULT_DATA));
                 const parsed = JSON.parse(raw);
-                const merged = {
-                    users: Array.isArray(parsed.users) && parsed.users.length ? parsed.users : structuredClone(DEFAULT_DATA.users),
-                    stations: Array.isArray(parsed.stations) && parsed.stations.length ? parsed.stations : structuredClone(DEFAULT_DATA.stations),
-                    tracks: Array.isArray(parsed.tracks) ? parsed.tracks : structuredClone(DEFAULT_DATA.tracks),
-                    stopRules: parsed.stopRules && typeof parsed.stopRules === 'object' ? parsed.stopRules : structuredClone(DEFAULT_DATA.stopRules),
-                    trains: Array.isArray(parsed.trains) ? parsed.trains : [],
+                return {
+                    users: Array.isArray(parsed.users) && parsed.users.length ? parsed.users : JSON.parse(JSON.stringify(DEFAULT_DATA.users)),
+                    stations: Array.isArray(parsed.stations) && parsed.stations.length ? parsed.stations : JSON.parse(JSON.stringify(DEFAULT_DATA.stations)),
+                    tracks: Array.isArray(parsed.tracks) ? parsed.tracks : JSON.parse(JSON.stringify(DEFAULT_DATA.tracks)),
+                    trains: Array.isArray(parsed.trains) ? parsed.trains : JSON.parse(JSON.stringify(DEFAULT_DATA.trains)),
+                    stopRules: parsed.stopRules && typeof parsed.stopRules === 'object' ? parsed.stopRules : JSON.parse(JSON.stringify(DEFAULT_DATA.stopRules)),
                     messages: Array.isArray(parsed.messages) ? parsed.messages : []
                 };
-                return merged;
-            } catch (_) {
-                return structuredClone(DEFAULT_DATA);
+            } catch {
+                return JSON.parse(JSON.stringify(DEFAULT_DATA));
             }
         }
 
         function saveState() {
-            const serialized = JSON.stringify(state);
             try {
-                localStorage.setItem(STORAGE_KEY, serialized);
-            } catch (_) {}
-            if (!isApplyingCloudState && broadcastChannel) {
-                try {
-                    broadcastChannel.postMessage({ payload: serialized, ts: Date.now() });
-                } catch (_) {}
-            }
-            scheduleCloudSave();
-        }
-
-        function scheduleCloudSave() {
-            if (isApplyingCloudState) return;
-            if (cloudSaveTimer) clearTimeout(cloudSaveTimer);
-            cloudSaveTimer = setTimeout(async () => {
-                const now = Date.now();
-                lastSavedUpdatedAt = now;
-                lastAppliedUpdatedAt = now;
-                const envelope = JSON.stringify({
-                    updatedAt: now,
-                    payload: JSON.stringify(state)
-                });
-
-                const ntfyUrl = getNtfyTopicUrl();
-                if (ntfyUrl) {
-                    try {
-                        const res = await fetch(ntfyUrl, {
-                            method: 'POST',
-                            headers: { 'Content-Type': 'text/plain' },
-                            body: envelope
-                        });
-                        if (res.ok && !cloudDb) {
-                            setCloudStatus('Chmura: LIVE (ntfy.sh — bez 2SV)', 'green');
-                        }
-                    } catch (_) {
-                        // Nie zbijaj statusu LIVE przy pojedynczym błędzie sieci
-                    }
-                }
-
-                if (!cloudDb || !cloudDocRef) return;
-                try {
-                    const { setDoc } = await import('https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js');
-                    await setDoc(cloudDocRef, {
-                        updatedAt: now,
-                        payload: JSON.stringify(state)
-                    }, { merge: true });
-                } catch (_) {
-                    setCloudStatus('Chmura: błąd zapisu (sprawdź reguły Firestore)', 'red');
-                }
-            }, 200);
-        }
-
-        function applyCloudPayload(rawPayload, remoteUpdatedAt = 0, forceUserMerge = false) {
-            if (!rawPayload) return;
-            if (!forceUserMerge && remoteUpdatedAt && remoteUpdatedAt <= lastAppliedUpdatedAt) return;
-            let parsed = null;
-            try {
-                parsed = typeof rawPayload === 'string' ? JSON.parse(rawPayload) : rawPayload;
-            } catch (_) {
-                return;
-            }
-            if (!parsed || typeof parsed !== 'object') return;
-
-            isApplyingCloudState = true;
-            try {
-                const prevMsgCount = Array.isArray(state.messages) ? state.messages.length : 0;
-                const incomingUsers = Array.isArray(parsed.users) && parsed.users.length
-                    ? parsed.users
-                    : structuredClone(DEFAULT_DATA.users);
-                const mergedUsers = [...incomingUsers];
-                for (const defUser of DEFAULT_DATA.users) {
-                    if (!mergedUsers.some(u => (u.login || '').trim().toLowerCase() === defUser.login)) {
-                        mergedUsers.unshift(structuredClone(defUser));
-                    }
-                }
-                state = {
-                    users: mergedUsers,
-                    stations: Array.isArray(parsed.stations) && parsed.stations.length ? parsed.stations : structuredClone(DEFAULT_DATA.stations),
-                    tracks: Array.isArray(parsed.tracks) ? parsed.tracks : structuredClone(DEFAULT_DATA.tracks),
-                    stopRules: parsed.stopRules && typeof parsed.stopRules === 'object' ? parsed.stopRules : structuredClone(DEFAULT_DATA.stopRules),
-                    trains: Array.isArray(parsed.trains) ? parsed.trains : [],
-                    messages: Array.isArray(parsed.messages) ? parsed.messages : []
-                };
-                if (remoteUpdatedAt) {
-                    lastAppliedUpdatedAt = Math.max(lastAppliedUpdatedAt, remoteUpdatedAt);
-                }
-                try {
-                    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-                } catch (_) {}
-
-                const debugEl = document.getElementById('cloud-sync-debug');
-                if (debugEl) {
-                    const logins = state.users.map(u => u.login).join(', ');
-                    debugEl.textContent = `Konta (${state.users.length}): ${logins}`;
-                }
-
-                if (currentUser) {
-                    const refreshed = state.users.find(u => u.login === currentUser.login);
-                    if (refreshed) currentUser = refreshed;
-                    const activeTab = !document.getElementById('tab-admin')?.classList.contains('hidden')
-                        ? 'admin'
-                        : (!document.getElementById('tab-maszynista')?.classList.contains('hidden') ? 'maszynista' : 'dyzurny');
-                    if (activeTab === 'dyzurny') {
-                        renderDyzurny();
-                        if (currentDrSubtab === 'all') renderAllRjView();
-                    } else if (activeTab === 'maszynista') {
-                        renderMaszynista();
-                    } else if (activeTab === 'admin') {
-                        renderAdmin();
-                    }
-                    if (state.messages.length > prevMsgCount && soundEnabled) {
-                        showToast('Nowy telefonogram w chmurze', 'info');
-                    }
-                }
-            } finally {
-                isApplyingCloudState = false;
+                localStorage.setItem(STORAGE_KEY, JSON.stringify(appState));
+                renderAllViews();
+                pushCloud();
+            } catch (err) {
+                console.error(err);
+                showToast('Błąd zapisu stanu.', 'error');
             }
         }
 
-        function startCloudPolling() {
-            if (cloudPollTimer) clearInterval(cloudPollTimer);
-            cloudPollTimer = setInterval(async () => {
-                if (isApplyingCloudState) return;
-
-                const ntfyUrl = getNtfyTopicUrl();
-                if (ntfyUrl && !cloudDb) {
-                    try {
-                        const res = await fetch(`${ntfyUrl}/json?poll=1&since=all&t=${Date.now()}`, { cache: 'no-store' });
-                        if (res.ok) {
-                            const rawText = await res.text();
-                            const lines = rawText.trim().split('\n').filter(Boolean);
-                            let latestEnvelope = null;
-                            for (const line of lines) {
-                                try {
-                                    const evt = JSON.parse(line);
-                                    if (evt && evt.event === 'message' && evt.message) {
-                                        const env = JSON.parse(evt.message);
-                                        if (env && env.payload && Number(env.updatedAt || 0) > Number(latestEnvelope?.updatedAt || 0)) {
-                                            latestEnvelope = env;
-                                        }
-                                    }
-                                } catch (_) {}
-                            }
-                            const updatedAt = Number(latestEnvelope?.updatedAt || 0);
-                            if (latestEnvelope?.payload && updatedAt > lastAppliedUpdatedAt && updatedAt !== lastSavedUpdatedAt) {
-                                applyCloudPayload(latestEnvelope.payload, updatedAt);
-                            }
-                            setCloudStatus('Chmura: LIVE (ntfy.sh — bez 2SV)', 'green');
-                        }
-                    } catch (_) {}
-                }
-
-                if (!cloudDb || !cloudDocRef) return;
-                try {
-                    const { getDoc } = await import('https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js');
-                    const snap = await getDoc(cloudDocRef);
-                    if (!snap.exists()) return;
-                    const data = snap.data();
-                    const updatedAt = Number(data?.updatedAt || 0);
-                    if (data?.payload && updatedAt > lastAppliedUpdatedAt && updatedAt !== lastSavedUpdatedAt) {
-                        applyCloudPayload(data.payload, updatedAt);
-                        setCloudStatus('Chmura: LIVE (synchronizacja włączona)', 'green');
-                    }
-                } catch (_) {}
-            }, 2500);
-        }
-
-        async function initKvdbSync() {
-            const ntfyUrl = getNtfyTopicUrl();
-            if (!ntfyUrl) return false;
-
-            setCloudStatus('Chmura: łączenie z ntfy.sh...', 'amber');
-            try {
-                if (ntfyEventSource) {
-                    try { ntfyEventSource.close(); } catch (_) {}
-                    ntfyEventSource = null;
-                }
-                const controller = new AbortController();
-                const timer = setTimeout(() => controller.abort(), 3500);
-                const res = await fetch(`${ntfyUrl}/json?poll=1&since=all&t=${Date.now()}`, {
-                    cache: 'no-store',
-                    signal: controller.signal
-                });
-                clearTimeout(timer);
-                if (res.ok) {
-                    const rawText = await res.text();
-                    const lines = rawText.trim().split('\n').filter(Boolean);
-                    let latestEnvelope = null;
-                    for (const line of lines) {
-                        try {
-                            const evt = JSON.parse(line);
-                            if (evt && evt.event === 'message' && evt.message) {
-                                const env = JSON.parse(evt.message);
-                                if (env && env.payload && Number(env.updatedAt || 0) >= Number(latestEnvelope?.updatedAt || 0)) {
-                                    latestEnvelope = env;
-                                }
-                            }
-                        } catch (_) {}
-                    }
-                    if (latestEnvelope?.payload) {
-                        applyCloudPayload(latestEnvelope.payload, Number(latestEnvelope.updatedAt || 0), true);
-                    } else {
-                        const now = Date.now();
-                        lastSavedUpdatedAt = now;
-                        lastAppliedUpdatedAt = now;
-                        fetch(ntfyUrl, {
-                            method: 'POST',
-                            headers: { 'Content-Type': 'text/plain' },
-                            body: JSON.stringify({ updatedAt: now, payload: JSON.stringify(state) })
-                        }).catch(() => {});
-                    }
-                }
-                try {
-                    ntfyEventSource = new EventSource(`${ntfyUrl}/sse`);
-                    ntfyEventSource.onopen = () => {
-                        if (!cloudDb) setCloudStatus('Chmura: LIVE (ntfy.sh — bez 2SV)', 'green');
-                    };
-                    ntfyEventSource.onmessage = (event) => {
-                        try {
-                            const evt = JSON.parse(event.data);
-                            if (evt && evt.event === 'message' && evt.message) {
-                                const env = JSON.parse(evt.message);
-                                if (env && env.payload) {
-                                    applyCloudPayload(env.payload, Number(env.updatedAt || 0), true);
-                                    setCloudStatus('Chmura: LIVE (ntfy.sh — bez 2SV)', 'green');
-                                }
-                            }
-                        } catch (_) {}
-                    };
-                    ntfyEventSource.onerror = () => {
-                        // EventSource automatycznie ponawia połączenie; polling działa w tle
-                    };
-                } catch (_) {}
-                startCloudPolling();
-                setCloudStatus('Chmura: LIVE (ntfy.sh — bez 2SV)', 'green');
-                return true;
-            } catch (_) {
-                startCloudPolling();
-                setCloudStatus('Chmura: LIVE (ntfy.sh — polling)', 'green');
-                return true;
-            }
-        }
-
-        async function initCloudSync() {
-            const cfg = getFirebaseConfig();
-            if (!cfg || !cfg.apiKey || !cfg.projectId) {
-                if (cfg) {
-                    try { localStorage.removeItem(FIREBASE_CONFIG_KEY); } catch (_) {}
-                }
-                const kvdbReady = await initKvdbSync();
-                if (!kvdbReady) {
-                    setCloudStatus('Chmura: tryb lokalny (tylko ta przeglądarka)', 'amber');
-                }
-                return;
-            }
-
-            if (cloudUnsubscribe) {
-                try { cloudUnsubscribe(); } catch (_) {}
-                cloudUnsubscribe = null;
-            }
-            if (cloudPollTimer) {
-                clearInterval(cloudPollTimer);
-                cloudPollTimer = null;
-            }
-
-            setCloudStatus('Chmura: łączenie...', 'amber');
-
-            try {
-                const [{ initializeApp, getApps }, { getAuth, signInAnonymously }, { getFirestore, doc, getDoc, setDoc, onSnapshot }] = await Promise.all([
-                    import('https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js'),
-                    import('https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js'),
-                    import('https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js')
-                ]);
-
-                const appId = typeof __app_id !== 'undefined' && __app_id ? __app_id : 'default-app-id';
-                const app = getApps().length ? getApps()[0] : initializeApp(cfg, 'edr-sync-app');
-                const auth = getAuth(app);
-                await signInAnonymously(auth);
-
-                const db = getFirestore(app);
-                const docRef = doc(db, 'artifacts', appId, 'public', 'data', 'edr_state', 'shared');
-                cloudDb = db;
-                cloudDocRef = docRef;
-
-                const snap = await getDoc(docRef);
-                if (snap.exists() && snap.data()?.payload) {
-                    applyCloudPayload(snap.data().payload, Number(snap.data()?.updatedAt || 0));
-                } else {
-                    const now = Date.now();
-                    lastSavedUpdatedAt = now;
-                    lastAppliedUpdatedAt = now;
-                    await setDoc(docRef, {
-                        updatedAt: now,
-                        payload: JSON.stringify(state)
-                    }, { merge: true });
-                }
-
-                cloudUnsubscribe = onSnapshot(
-                    docRef,
-                    (snapshot) => {
-                        if (!snapshot.exists()) return;
-                        const data = snapshot.data();
-                        if (data && data.payload) {
-                            applyCloudPayload(data.payload, Number(data.updatedAt || 0));
-                        }
-                        setCloudStatus('Chmura: LIVE (synchronizacja włączona)', 'green');
-                    },
-                    () => {
-                        cloudDb = null;
-                        cloudDocRef = null;
-                        setCloudStatus('Chmura: brak uprawnień (włącz Anonymous Auth i reguły)', 'red');
-                    }
-                );
-
-                startCloudPolling();
-                setCloudStatus('Chmura: LIVE (synchronizacja włączona)', 'green');
-            } catch (_) {
-                cloudDb = null;
-                cloudDocRef = null;
-                const kvdbReady = await initKvdbSync();
-                if (!kvdbReady) {
-                    setCloudStatus('Chmura: tryb lokalny (błąd połączenia Firebase)', 'amber');
-                }
-            }
-        }
-
-        window.initCloudSync = initCloudSync;
-
-        function showToast(message, type = 'info') {
+        function showToast(msg, type = 'info') {
             const container = document.getElementById('toast-container');
-            if (!container) return;
+            const color = type === 'error' ? 'border-swdr-red text-red-200 bg-red-950/50' : type === 'warning' ? 'border-swdr-amber text-amber-200 bg-amber-950/40' : type === 'success' ? 'border-swdr-green text-emerald-200 bg-emerald-950/40' : 'border-swdr-blue text-blue-200 bg-blue-950/40';
             const el = document.createElement('div');
-            const palette = type === 'error'
-                ? 'bg-red-950/95 border-red-500/60 text-red-200'
-                : type === 'success'
-                ? 'bg-emerald-950/95 border-emerald-500/60 text-emerald-200'
-                : 'bg-swdr-panel/95 border-swdr-border text-slate-200';
-            el.className = `px-4 py-2.5 rounded border text-xs font-mono shadow-lg ${palette}`;
-            el.textContent = message;
+            el.className = `panel-card border ${color} px-3.5 py-2.5 text-xs font-mono animate-msg-enter`;
+            el.textContent = msg;
             container.appendChild(el);
-            setTimeout(() => el.remove(), 3200);
+            setTimeout(() => el.remove(), 3000);
         }
 
-        function updateClock() {
-            const el = document.getElementById('clock-display');
-            if (!el) return;
-            const now = new Date();
-            el.textContent = now.toTimeString().slice(0, 8);
+        function playTone(type) {
+            if (!soundEnabled) return;
+            try {
+                if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+                const now = audioCtx.currentTime;
+                const osc = audioCtx.createOscillator();
+                const gain = audioCtx.createGain();
+                osc.connect(gain);
+                gain.connect(audioCtx.destination);
+                if (type === 'send') {
+                    osc.frequency.setValueAtTime(660, now);
+                    gain.gain.setValueAtTime(0.05, now);
+                    osc.start(now);
+                    osc.stop(now + 0.08);
+                } else {
+                    osc.frequency.setValueAtTime(880, now);
+                    osc.frequency.setValueAtTime(1046, now + 0.12);
+                    gain.gain.setValueAtTime(0.06, now);
+                    osc.start(now);
+                    osc.stop(now + 0.25);
+                }
+            } catch {}
         }
 
         function toggleSound() {
             soundEnabled = !soundEnabled;
             localStorage.setItem(SOUND_KEY, String(soundEnabled));
+            updateSoundButton();
+        }
+
+        function updateSoundButton() {
             const btn = document.getElementById('sound-toggle-btn');
-            if (btn) {
-                btn.textContent = soundEnabled ? 'Dźwięk: ON' : 'Dźwięk: OFF';
-                btn.className = `px-3 py-1.5 rounded bg-swdr-bg border border-swdr-border text-xs font-mono ${soundEnabled ? 'text-emerald-400' : 'text-slate-400'}`;
+            if (!btn) return;
+            btn.textContent = `Dźwięk: ${soundEnabled ? 'ON' : 'OFF'}`;
+            btn.className = `px-3 py-1.5 bg-swdr-bg border border-swdr-border text-xs font-mono ${soundEnabled ? 'text-swdr-green' : 'text-swdr-muted'}`;
+        }
+
+        function timeToMinutes(hhmm) {
+            const [h, m] = String(hhmm || '00:00').split(':').map(Number);
+            return (Number.isFinite(h) ? h : 0) * 60 + (Number.isFinite(m) ? m : 0);
+        }
+
+        function addMinutesToTime(hhmm, mins) {
+            const total = (((timeToMinutes(hhmm) + Number(mins || 0)) % 1440) + 1440) % 1440;
+            const h = String(Math.floor(total / 60)).padStart(2, '0');
+            const m = String(total % 60).padStart(2, '0');
+            return `${h}:${m}`;
+        }
+
+        function getTrackDuration(from, to) {
+            const trk = (appState.tracks || []).find(t => (t.from === from && t.to === to) || (t.from === to && t.to === from));
+            return trk ? Number(trk.duration) : null;
+        }
+
+        function getConnectedStations(stationName) {
+            const out = [];
+            (appState.tracks || []).forEach(t => {
+                if (t.from === stationName) out.push({ name: t.to, duration: t.duration });
+                else if (t.to === stationName) out.push({ name: t.from, duration: t.duration });
+            });
+            return out;
+        }
+
+        function ensureDefaultUsers() {
+            if (!Array.isArray(appState.users)) {
+                appState.users = JSON.parse(JSON.stringify(DEFAULT_DATA.users));
+                return;
             }
+            if (!appState.users.length) appState.users = JSON.parse(JSON.stringify(DEFAULT_DATA.users));
+        }
+
+        function ensureStopRules() {
+            if (!appState.stopRules || typeof appState.stopRules !== 'object') appState.stopRules = {};
+            (appState.stations || []).forEach(st => {
+                if (!appState.stopRules[st.name]) {
+                    appState.stopRules[st.name] = {
+                        osobowy: { type: 'PH', duration: 1 },
+                        pospieszny: { type: '-', duration: 0 },
+                        towarowy: { type: '-', duration: 0 }
+                    };
+                }
+            });
+        }
+
+        function getStopRule(stationName, serviceType) {
+            ensureStopRules();
+            const type = ['osobowy', 'pospieszny', 'towarowy'].includes(serviceType) ? serviceType : 'osobowy';
+            const stationRules = appState.stopRules[stationName] || {};
+            const rule = stationRules[type] || { type: type === 'osobowy' ? 'PH' : '-', duration: 0 };
+            // PT jest nadawane wyłącznie automatycznie przy skomunikowaniu — w regułach admina zostaje PH lub przelot (-)
+            const normalizedType = rule.type === 'PH' ? 'PH' : '-';
+            const duration = normalizedType === '-' ? 0 : Math.max(0, Number(rule.duration || 0));
+            return { type: normalizedType, duration };
+        }
+
+        function computeConnectionPtWait(trainId, stationName, arrivalTime, plannedDepartureTime) {
+            const arrMin = timeToMinutes(arrivalTime);
+            const depMin = timeToMinutes(plannedDepartureTime);
+            let maxWait = 0;
+            let sourceTrain = null;
+
+            (appState.trains || []).forEach(other => {
+                if (!other || other.id === trainId) return;
+                (other.stops || []).forEach(otherStop => {
+                    if (otherStop.station !== stationName) return;
+                    const otherArr = timeToMinutes(otherStop.arrival);
+                    const otherDep = timeToMinutes(otherStop.departure);
+                    const refTime = Math.max(otherArr, otherDep);
+                    // Jeśli inny pociąg przyjeżdża / kończy obsługę na tym posterunku w oknie skomunikowania (do 15 min po przyjeździe)
+                    if (refTime >= arrMin && refTime - arrMin <= 15 && refTime > depMin) {
+                        const wait = refTime - depMin;
+                        if (wait > maxWait) {
+                            maxWait = wait;
+                            sourceTrain = `${other.category} ${other.number}`;
+                        }
+                    }
+                });
+            });
+
+            return { wait: maxWait, sourceTrain };
+        }
+
+        function recalculateAllTrainsFromTracks() {
+            if (!Array.isArray(appState.trains)) return;
+            ensureStopRules();
+            appState.trains.forEach(train => {
+                if (!Array.isArray(train.stops) || train.stops.length === 0) return;
+                const startDep = train.startTime || train.stops[0].departure || '00:00';
+                const serviceType = train.serviceType || 'osobowy';
+                let currentTime = startDep;
+                train.stops.forEach((stop, idx) => {
+                    if (idx === 0) {
+                        stop.stopType = 'PH';
+                        stop.duration = 0;
+                        stop.arrival = startDep;
+                        stop.departure = startDep;
+                        stop.autoPt = false;
+                        stop.ptReason = '';
+                    } else {
+                        const rule = getStopRule(stop.station, serviceType);
+                        const travel = getTrackDuration(train.stops[idx - 1].station, stop.station) ?? 10;
+                        const arrival = addMinutesToTime(currentTime, travel);
+                        const baseDeparture = addMinutesToTime(arrival, rule.duration);
+                        const conn = computeConnectionPtWait(train.id, stop.station, arrival, baseDeparture);
+
+                        if (conn.wait > 0) {
+                            stop.stopType = 'PT';
+                            stop.duration = rule.duration + conn.wait;
+                            stop.arrival = arrival;
+                            stop.departure = addMinutesToTime(baseDeparture, conn.wait);
+                            stop.autoPt = true;
+                            stop.ptReason = `Skomunikowanie z ${conn.sourceTrain} (+${conn.wait}')`;
+                        } else {
+                            stop.stopType = rule.type;
+                            stop.duration = rule.duration;
+                            stop.arrival = arrival;
+                            stop.departure = baseDeparture;
+                            stop.autoPt = false;
+                            stop.ptReason = '';
+                        }
+                    }
+                    currentTime = stop.departure;
+                });
+            });
+        }
+
+        function populateStationSelects() {
+            const names = (appState.stations || []).map(s => s.name);
+            const opts = names.map(n => `<option value="${n}">${n}</option>`).join('');
+            const drSel = document.getElementById('dr-station-select');
+            const msgSel = document.getElementById('msg-target-station');
+            const trFrom = document.getElementById('track-from');
+            const trTo = document.getElementById('track-to');
+            const usrSt = document.getElementById('new-user-station');
+
+            if (drSel) {
+                if (!names.includes(currentDrStation) && names.length) currentDrStation = names[0];
+                drSel.innerHTML = opts;
+                drSel.value = currentDrStation;
+            }
+            if (msgSel) {
+                const targetNames = names.filter(n => n !== currentDrStation);
+                msgSel.innerHTML = targetNames.map(n => `<option value="${n}">${n}</option>`).join('');
+            }
+            if (trFrom) trFrom.innerHTML = opts;
+            if (trTo) {
+                trTo.innerHTML = opts;
+                if (names.length > 1) trTo.selectedIndex = 1;
+            }
+            if (usrSt) usrSt.innerHTML = opts;
+            renderRouteStationOptions();
+        }
+
+        function findShortestRoute(start, end) {
+            if (!start || !end) return [];
+            if (start === end) return [start];
+            const queue = [[start]];
+            const visited = new Set([start]);
+            while (queue.length > 0) {
+                const path = queue.shift();
+                const last = path[path.length - 1];
+                const neighbors = getConnectedStations(last);
+                for (const n of neighbors) {
+                    if (n.name === end) return [...path, n.name];
+                    if (!visited.has(n.name)) {
+                        visited.add(n.name);
+                        queue.push([...path, n.name]);
+                    }
+                }
+            }
+            return [];
+        }
+
+        function renderRoleTabs() {
+            const nav = document.getElementById('role-tabs');
+            if (!nav || !currentUser) return;
+            const tabs = [];
+            if (currentUser.role === 'admin') {
+                tabs.push({ id: 'admin', label: 'Administrator' }, { id: 'dyzurny', label: 'Dyżurny' }, { id: 'maszynista', label: 'Maszynista' });
+            } else if (currentUser.role === 'dyzurny') {
+                tabs.push({ id: 'dyzurny', label: 'Dyżurny' });
+            } else {
+                tabs.push({ id: 'maszynista', label: 'Maszynista' });
+            }
+            nav.innerHTML = tabs.map(t => `<button type="button" data-tab="${t.id}" onclick="switchTab('${t.id}')" class="px-3 py-1.5 text-xs font-semibold uppercase border border-swdr-border bg-swdr-bg text-slate-300 hover:text-white btn-action">${t.label}</button>`).join('');
+        }
+
+        function switchTab(tabId) {
+            ['dyzurny', 'maszynista', 'admin'].forEach(id => {
+                const el = document.getElementById(`tab-${id}`);
+                if (el) el.classList.toggle('hidden', id !== tabId);
+            });
+            document.querySelectorAll('#role-tabs button').forEach(btn => {
+                const active = btn.dataset.tab === tabId;
+                btn.className = `px-3 py-1.5 text-xs font-semibold uppercase border btn-action ${active ? 'border-swdr-blue bg-swdr-blue text-white shadow-sm shadow-blue-950/60' : 'border-swdr-border bg-swdr-bg text-slate-300 hover:text-white'}`;
+            });
+            renderAllViews();
+        }
+        window.switchTab = switchTab;
+
+        function switchDrSubtab(sub) {
+            currentDrSubtab = sub;
+            document.getElementById('dr-view-station').classList.toggle('hidden', sub !== 'station');
+            document.getElementById('dr-view-all').classList.toggle('hidden', sub !== 'all');
+            document.getElementById('dr-subtab-station').className = `px-3 py-1.5 text-xs font-semibold uppercase border ${sub === 'station' ? 'border-swdr-blue bg-swdr-blue text-white' : 'border-swdr-border bg-swdr-bg text-slate-300'}`;
+            document.getElementById('dr-subtab-all').className = `px-3 py-1.5 text-xs font-semibold uppercase border ${sub === 'all' ? 'border-swdr-blue bg-swdr-blue text-white' : 'border-swdr-border bg-swdr-bg text-slate-300'}`;
+            if (sub === 'all') renderAllRjView();
+        }
+
+        function changeDrStation(station) {
+            currentDrStation = station;
+            populateStationSelects();
+            renderEdrTable();
+            renderMessages();
+        }
+
+        function renderEdrTable() {
+            const label = document.getElementById('dr-current-station-label');
+            const tbody = document.getElementById('edr-table-body');
+            if (label) label.textContent = currentDrStation;
+            if (!tbody) return;
+
+            const rows = [];
+            (appState.trains || []).forEach(train => {
+                (train.stops || []).forEach((stop, idx) => {
+                    if (stop.station === currentDrStation) rows.push({ train, stop, idx });
+                });
+            });
+
+            if (!rows.length) {
+                tbody.innerHTML = `<tr><td colspan="7" class="py-6 text-center text-swdr-muted font-mono">Brak pociągów na tym posterunku.</td></tr>`;
+                return;
+            }
+
+            tbody.innerHTML = rows.map(({ train, stop, idx }) => {
+                const delay = Number(stop.delay || 0);
+                const delayCls = delay > 0 ? 'text-swdr-amber font-bold' : 'text-swdr-muted';
+                const isLastStop = idx === (train.stops?.length || 0) - 1;
+                return `
+                    <tr id="edr-row-${train.id}-${idx}" class="hover:bg-swdr-surface/60">
+                        <td class="py-2 px-3 font-mono">
+                            <button type="button" onclick="openTrainRjModal('${train.id}')" class="text-left hover:underline focus:outline-none" title="Kliknij, aby zobaczyć cały rozkład">
+                                <span class="text-blue-400 hover:text-blue-300 font-bold">${train.category} ${train.number}</span>
+                                <span class="text-[10px] text-swdr-muted">(${train.serviceType || 'osobowy'})</span>
+                        <td class="py-2 px-3 text-right space-x-1 whitespace-nowrap">
+                            <button type="button" onclick="setNowActualDep('${train.id}', ${idx})" class="px-2 py-1 bg-swdr-surface border border-swdr-border text-[10px] font-mono text-slate-200">TERAZ</button>
+                            <button type="button" onclick="saveActualDep('${train.id}', ${idx})" class="px-2 py-1 bg-swdr-blue text-white text-[10px] font-semibold uppercase">Odj.</button>
+                            ${isLastStop ? `<button type="button" onclick="deleteTrainFromEdr('${train.id}')" class="px-2 py-1 bg-swdr-red hover:bg-red-700 text-white text-[10px] font-semibold uppercase" title="Usuń zakończony rozkład jazdy">Usuń RJ</button>` : ''}
+                        </td>
+                    </tr>
+                `;
+            }).join('');
+        }
+
+        function deleteTrainFromEdr(trainId) {
+            const train = (appState.trains || []).find(t => t.id === trainId);
+            if (!train) return;
+            appState.trains = (appState.trains || []).filter(t => t.id !== trainId);
+            saveState();
+            showToast(`Usunięto rozkład jazdy ${train.category} ${train.number}.`, 'info');
+        }
+
+        function setNowActualDep(trainId, idx) {
+            const now = new Date();
+            const hhmm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+            const input = document.getElementById(`act-dep-${trainId}-${idx}`);
+            if (input) input.value = hhmm;
+        }
+
+        function openTrainRjModal(trainId) {
+            const train = (appState.trains || []).find(t => t.id === trainId);
+            if (!train) return;
+            const modal = document.getElementById('train-rj-modal');
+            const title = document.getElementById('modal-train-title');
+            const subtitle = document.getElementById('modal-train-subtitle');
+            const tbody = document.getElementById('modal-train-stops-body');
+            if (!modal || !tbody) return;
+
+            title.textContent = `${train.category} ${train.number}${train.name ? ` „${train.name}”` : ''}`;
+            const first = train.stops?.[0]?.station || '';
+            const last = train.stops?.[train.stops.length - 1]?.station || '';
+            subtitle.textContent = `Typ: ${train.serviceType || 'osobowy'} • Relacja: ${first} → ${last}`;
+
+            tbody.innerHTML = (train.stops || []).map((s, i) => {
+                const isCurrent = s.station === currentDrStation;
+                const delay = Number(s.delay || 0);
+                return `
+                    <tr class="${isCurrent ? 'bg-blue-500/15' : 'hover:bg-swdr-surface/50'}">
+                        <td class="py-2 px-2 text-swdr-muted">${i + 1}</td>
+                        <td class="py-2 px-3 ${isCurrent ? 'text-blue-300 font-bold' : 'text-white'}">${s.station}${isCurrent ? ' <span class="text-[10px] text-blue-400">(tutaj)</span>' : ''}</td>
+                        <td class="py-2 px-2 text-center">${s.arrival}</td>
+                        <td class="py-2 px-2 text-center" title="${s.ptReason || ''}">${i === 0 ? 'START' : (s.stopType === '-' ? 'przelot' : `${s.stopType} ${s.duration}'`)}${s.autoPt ? ' <span class="text-swdr-amber">[AUTO]</span>' : ''}</td>
+                        <td class="py-2 px-2 text-center text-swdr-green font-bold">${s.departure}</td>
+                        <td class="py-2 px-2 text-center ${delay > 0 ? 'text-swdr-amber font-bold' : 'text-swdr-muted'}">${delay > 0 ? `+${delay}` : '0'}</td>
+                        <td class="py-2 px-2 text-center text-slate-300">${s.actualDeparture || '-'}</td>
+                    </tr>
+                `;
+            }).join('');
+
+            modal.classList.remove('hidden');
+        }
+
+        function closeTrainRjModal() {
+            const modal = document.getElementById('train-rj-modal');
+            if (modal) modal.classList.add('hidden');
+        }
+
+        function saveActualDep(trainId, idx) {
+            const input = document.getElementById(`act-dep-${trainId}-${idx}`);
+            const val = (input?.value || '').trim();
+            if (!/^\d{2}:\d{2}$/.test(val)) {
+                showToast('Podaj godzinę w formacie HH:MM.', 'warning');
+                return;
+            }
+            const train = appState.trains.find(t => t.id === trainId);
+            if (!train || !train.stops[idx]) return;
+            const stop = train.stops[idx];
+            stop.actualDeparture = val;
+            const diff = Math.max(0, timeToMinutes(val) - timeToMinutes(stop.departure));
+            stop.delay = diff;
+            stop.status = 'Odjechał';
+            saveState();
+            const row = document.getElementById(`edr-row-${train.id}-${idx}`);
+            if (row) {
+                row.classList.remove('animate-row-flash');
+                void row.offsetWidth;
+                row.classList.add('animate-row-flash');
+            }
+            showToast(`Zapisano odjazd ${train.category} ${train.number}: ${val} (+${diff})`, 'success');
+        }
+
+        function findTrainConnections() {
+            const list = [];
+            const trains = appState.trains || [];
+            for (let i = 0; i < trains.length; i++) {
+                for (let j = 0; j < trains.length; j++) {
+                    if (i === j) continue;
+                    const a = trains[i], b = trains[j];
+                    (a.stops || []).forEach(sa => {
+                        (b.stops || []).forEach(sb => {
+                            if (sa.station === sb.station) {
+                                const diff = timeToMinutes(sb.departure) - timeToMinutes(sa.arrival);
+                                if (diff >= 3 && diff <= 25) {
+                                    list.push({ station: sa.station, from: `${a.category} ${a.number}`, to: `${b.category} ${b.number}`, diff });
+                                }
+                            }
+                        });
+                    });
+                }
+            }
+            return list;
+        }
+
+        window.renderAllRjView = function() {
+            const container = document.getElementById('all-rj-container');
+            const summary = document.getElementById('all-rj-summary');
+            if (!container) return;
+
+            const q = (document.getElementById('all-rj-search')?.value || '').trim().toLowerCase();
+            const filter = document.getElementById('all-rj-filter')?.value || 'all';
+
+            const filtered = (appState.trains || []).filter(t => {
+                const maxDelay = Math.max(0, ...(t.stops || []).map(s => Number(s.delay || 0)));
+                if (filter === 'delayed' && maxDelay <= 0) return false;
+                if (['osobowy', 'pospieszny', 'towarowy'].includes(filter) && (t.serviceType || 'osobowy') !== filter) return false;
+                if (!q) return true;
+                const hay = `${t.category} ${t.number} ${t.name || ''} ${(t.stops || []).map(s => s.station).join(' ')}`.toLowerCase();
+                return hay.includes(q);
+            });
+
+            const conns = findTrainConnections();
+            if (summary) summary.textContent = `Pociągów: ${filtered.length} • Skomunikowań: ${conns.length}`;
+
+            container.innerHTML = filtered.map(t => {
+                const maxDelay = Math.max(0, ...(t.stops || []).map(s => Number(s.delay || 0)));
+                const trainConns = conns.filter(c => c.from === `${t.category} ${t.number}` || c.to === `${t.category} ${t.number}`);
+                return `
+                    <details class="bg-swdr-panel border border-swdr-border panel-card overflow-hidden">
+                        <summary class="px-4 py-2.5 cursor-pointer flex flex-wrap items-center justify-between gap-2 text-xs font-mono hover:bg-swdr-surface/60 transition-colors">
+                            <div class="flex items-center gap-2">
+                                <span class="text-white font-bold">${t.category} ${t.number}</span>
+                                <span class="px-2 py-0.5 status-pill bg-swdr-bg border border-swdr-border text-[10px] text-swdr-muted">${t.serviceType || 'osobowy'}</span>
+                                ${t.name ? `<span class="text-slate-300">${t.name}</span>` : ''}
+                            </div>
+                            <div class="flex items-center gap-3">
+                                <span class="text-blue-400">${t.stops?.[0]?.station || ''} → ${t.stops?.[t.stops.length - 1]?.station || ''}</span>
+                                <span class="px-2 py-0.5 status-pill text-[10px] border ${maxDelay > 0 ? 'bg-amber-500/10 border-amber-500/30 text-amber-300 font-bold' : 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400'}">${maxDelay > 0 ? `+${maxDelay} min` : 'Planowy'}</span>
+                            </div>
+                        </summary>
+                        <div class="p-3 border-t border-swdr-border space-y-2 bg-swdr-bg/50">
+                            ${trainConns.length ? `<div class="text-[11px] font-mono text-swdr-blue">Skomunikowania: ${trainConns.map(c => `${c.station} (${c.from} → ${c.to}, +${c.diff}')`).join(' • ')}</div>` : ''}
+                            <div class="overflow-x-auto">
+                                <table class="w-full text-left text-xs font-mono">
+                                    <thead><tr class="text-swdr-muted text-[10px] uppercase"><th class="py-1 px-2">Posterunek</th><th class="py-1 px-2 text-center">Przyj.</th><th class="py-1 px-2 text-center">Postój</th><th class="py-1 px-2 text-center">Odj.</th><th class="py-1 px-2 text-center">Opóźn.</th></tr></thead>
+                                    <tbody class="divide-y divide-swdr-border/60">
+                                        ${(t.stops || []).map((s, i) => `<tr><td class="py-1 px-2 text-white">${s.station}</td><td class="py-1 px-2 text-center">${s.arrival}</td><td class="py-1 px-2 text-center" title="${s.ptReason || ''}">${i === 0 ? 'START' : (s.stopType === '-' ? 'przelot' : `${s.stopType} ${s.duration}'`)}${s.autoPt ? ' <span class="text-swdr-amber">[AUTO]</span>' : ''}</td><td class="py-1 px-2 text-center text-swdr-green">${s.departure}</td><td class="py-1 px-2 text-center ${Number(s.delay || 0) > 0 ? 'text-swdr-amber' : 'text-swdr-muted'}">${Number(s.delay || 0) > 0 ? `+${s.delay}` : '0'}</td></tr>`).join('')}
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </details>
+                `;
+            }).join('') || `<div class="bg-swdr-panel border border-swdr-border p-6 text-center text-xs font-mono text-swdr-muted">Brak rozkładów spełniających kryteria.</div>`;
+        };
+
+        function renderMessages() {
+            const list = document.getElementById('messages-list');
+            if (!list) return;
+            const msgs = (appState.messages || []).filter(m => m.toStation === currentDrStation || m.fromStation === currentDrStation);
+            list.innerHTML = msgs.slice(-25).map(m => `
+                <div class="bg-swdr-panel border border-swdr-border p-2 text-xs animate-msg-enter">
+                    <div class="flex items-center justify-between font-mono text-[10px] text-swdr-muted">
+                        <span><strong class="text-swdr-blue">${m.fromStation}</strong> → <strong class="text-white">${m.toStation}</strong> ${m.trainRef ? `• poc. ${m.trainRef}` : ''}</span>
+                        <span>${m.time}</span>
+                    </div>
+                    <div class="text-slate-200 mt-1">${m.text}</div>
+                </div>
+            `).join('') || `<div class="text-center text-xs font-mono text-swdr-muted py-6">Brak telefonogramów</div>`;
+        }
+
+        function switchMasSubtab(sub) {
+            currentMasSubtab = sub;
+            document.getElementById('mas-view-builder').classList.toggle('hidden', sub !== 'builder');
+            document.getElementById('mas-view-rj').classList.toggle('hidden', sub !== 'rj');
+            document.getElementById('mas-subtab-builder').className = `px-3 py-1.5 text-xs font-semibold uppercase border ${sub === 'builder' ? 'border-swdr-blue bg-swdr-blue text-white' : 'border-swdr-border bg-swdr-bg text-slate-300'}`;
+            document.getElementById('mas-subtab-rj').className = `px-3 py-1.5 text-xs font-semibold uppercase border ${sub === 'rj' ? 'border-swdr-blue bg-swdr-blue text-white' : 'border-swdr-border bg-swdr-bg text-slate-300'}`;
+            if (sub === 'rj') renderMasRjView();
+        }
+
+        function renderMasRjView() {
+            const container = document.getElementById('mas-rj-container');
+            const summary = document.getElementById('mas-rj-summary');
+            if (!container) return;
+            const q = (document.getElementById('mas-rj-search')?.value || '').trim().toLowerCase();
+            const onlyMine = Boolean(document.getElementById('mas-rj-only-mine')?.checked);
+
+            const filtered = (appState.trains || []).filter(t => {
+                if (onlyMine && t.createdBy !== currentUser?.login) return false;
+                if (!q) return true;
+                return `${t.category} ${t.number} ${t.name || ''} ${(t.stops || []).map(s => s.station).join(' ')}`.toLowerCase().includes(q);
+            });
+
+            if (summary) summary.textContent = `Rozkładów: ${filtered.length}`;
+            container.innerHTML = filtered.map(t => `
+                <details class="bg-swdr-panel border border-swdr-border">
+                    <summary class="px-4 py-2.5 cursor-pointer flex items-center justify-between text-xs font-mono hover:bg-swdr-surface/50">
+                        <span><strong class="text-white">${t.category} ${t.number}</strong> <span class="text-swdr-muted">[${t.serviceType || 'osobowy'}]</span></span>
+                        <span class="text-swdr-blue">${t.stops?.[0]?.station || ''} → ${t.stops?.[t.stops.length - 1]?.station || ''}</span>
+                    </summary>
+                    <div class="p-3 border-t border-swdr-border text-xs font-mono space-y-1 bg-swdr-bg/50">
+                        ${(t.stops || []).map((s, i) => `<div class="flex justify-between"><span>${i + 1}. ${s.station}</span><span>${i === 0 ? `START ${s.departure}` : `${s.arrival} / ${s.departure} (${s.stopType === '-' ? 'przelot' : `${s.stopType} ${s.duration}'`})`}</span></div>`).join('')}
+                    </div>
+                </details>
+            `).join('') || `<div class="bg-swdr-panel border border-swdr-border p-6 text-center text-xs font-mono text-swdr-muted">Brak rozkładów.</div>`;
+        }
+
+        function renderRouteStationOptions() {
+            const startSel = document.getElementById('route-start-select');
+            const endSel = document.getElementById('route-end-select');
+            if (!startSel || !endSel) return;
+            const names = (appState.stations || []).map(s => s.name);
+            const prevStart = startSel.value;
+            const prevEnd = endSel.value;
+            const opts = names.map(n => `<option value="${n}">${n}</option>`).join('');
+            startSel.innerHTML = opts;
+            endSel.innerHTML = opts;
+            if (names.includes(prevStart)) startSel.value = prevStart;
+            if (names.includes(prevEnd)) endSel.value = prevEnd;
+            else if (names.length > 1) endSel.selectedIndex = names.length - 1;
+        }
+
+        window.recalculateRoutePreview = function() {
+            const tbody = document.getElementById('builder-table-body');
+            const badge = document.getElementById('builder-total-time');
+            const startTime = document.getElementById('train-start-time')?.value || '15:30';
+            const serviceType = document.getElementById('train-service-type')?.value || 'osobowy';
+            const startStation = document.getElementById('route-start-select')?.value || '';
+            const endStation = document.getElementById('route-end-select')?.value || '';
+
+            if (!startStation || !endStation || startStation === endStation) {
+                builderStops = [];
+                tbody.innerHTML = `<tr><td colspan="8" class="py-8 text-center text-swdr-muted font-mono">Wybierz różne stacje: początkową i końcową.</td></tr>`;
+                badge.textContent = 'Stacje: 0';
+                return [];
+            }
+
+            const path = findShortestRoute(startStation, endStation);
+            if (path.length < 2) {
+                builderStops = [];
+                tbody.innerHTML = `<tr><td colspan="8" class="py-8 text-center text-swdr-amber font-mono">Brak połączenia szlakowego między wybranymi stacjami.</td></tr>`;
+                badge.textContent = 'Stacje: 0';
+                return [];
+            }
+
+            builderStops = path.map(station => ({ station, track: '' }));
+
+            let currentTime = startTime;
+            const calculated = builderStops.map((st, idx) => {
+                let travelMin = 0, arrival = currentTime, departure = currentTime, stopType = 'PH', effectiveDuration = 0;
+                if (idx === 0) {
+                    arrival = startTime;
+                    departure = startTime;
+                } else {
+                    const rule = getStopRule(st.station, serviceType);
+                    stopType = rule.type;
+                    effectiveDuration = rule.duration;
+                    travelMin = getTrackDuration(builderStops[idx - 1].station, st.station) ?? 10;
+                    arrival = addMinutesToTime(currentTime, travelMin);
+                    departure = addMinutesToTime(arrival, effectiveDuration);
+                }
+                currentTime = departure;
+                return { station: st.station, travelMin, arrival, stopType, duration: effectiveDuration, departure, track: st.track, delay: 0, actualDeparture: '', status: 'Planowy' };
+            });
+
+            badge.textContent = `Stacje: ${calculated.length} | Koniec: ${currentTime}`;
+            tbody.innerHTML = calculated.map((c, idx) => `
+                <tr class="hover:bg-swdr-surface/60">
+                    <td class="py-2 px-3 font-mono text-swdr-muted">${idx + 1}</td>
+                    <td class="py-2 px-3 text-white font-semibold">${c.station}</td>
+                    <td class="py-2 px-2 text-center font-mono text-swdr-muted">${idx === 0 ? 'START' : `${c.travelMin} min`}</td>
+                    <td class="py-2 px-2 text-center font-mono text-slate-200">${c.arrival}</td>
+                    <td class="py-2 px-2 text-center font-mono">${idx === 0 ? 'START' : (c.stopType === '-' ? 'przelot' : `${c.stopType} ${c.duration}'`)}</td>
+                    <td class="py-2 px-2 text-center font-mono font-bold text-swdr-green">${c.departure}</td>
+                    <td class="py-2 px-2 text-center font-mono text-slate-300">${c.track}</td>
+                    <td class="py-2 px-3 text-right font-mono text-[10px] text-swdr-muted">AUTO</td>
+                </tr>
+            `).join('');
+            return calculated;
+        };
+
+        window.submitTrainToEDR = function() {
+            const category = (document.getElementById('train-category')?.value || '').trim().toUpperCase();
+            const serviceType = document.getElementById('train-service-type')?.value || 'osobowy';
+            const number = (document.getElementById('train-number')?.value || '').trim();
+            const name = (document.getElementById('train-name')?.value || '').trim();
+            const startTime = document.getElementById('train-start-time')?.value || '15:30';
+            if (!category || !number || builderStops.length < 2) {
+                showToast('Podaj kategorię, numer pociągu i min. 2 stacje.', 'warning');
+                return;
+            }
+            const stops = recalculateRoutePreview();
+            const newId = 'trn-' + Date.now();
+            appState.trains.push({
+                id: newId,
+                category,
+                serviceType,
+                number,
+                name,
+                startTime,
+                createdBy: currentUser?.login || 'maszynista',
+                stops
+            });
+            recalculateAllTrainsFromTracks();
+            saveState();
+            showToast(`Wysłano rozkład ${category} ${number} do EDR.`, 'success');
+        };
+
+        function renderAdminStopRules() {
+            const tbody = document.getElementById('admin-stop-rules-body');
+            if (!tbody) return;
+            ensureStopRules();
+            tbody.innerHTML = (appState.stations || []).map(st => {
+                const os = getStopRule(st.name, 'osobowy');
+                const po = getStopRule(st.name, 'pospieszny');
+                const to = getStopRule(st.name, 'towarowy');
+                return `
+                    <tr class="hover:bg-swdr-surface/60">
+                        <td class="py-2 px-3 font-mono font-semibold text-white">${st.name}</td>
+                        <td class="py-2 px-3">
+                            <div class="flex items-center gap-1.5">
+                                <select onchange="updateStopRule('${st.name}', 'osobowy', 'type', this.value)" class="bg-swdr-bg border border-swdr-border text-white font-mono text-xs px-1.5 py-1">
+                                    <option value="PH" ${os.type === 'PH' ? 'selected' : ''}>PH</option>
+                                    <option value="-" ${os.type === '-' ? 'selected' : ''}>przelot</option>
+                                </select>
+                                <input type="number" min="0" max="60" value="${os.duration}" ${os.type === '-' ? 'disabled' : ''} onchange="updateStopRule('${st.name}', 'osobowy', 'duration', this.value)" class="w-14 bg-swdr-bg border border-swdr-border text-white font-mono text-xs px-1.5 py-1 disabled:opacity-40">
+                            </div>
+                        </td>
+                        <td class="py-2 px-3">
+                            <div class="flex items-center gap-1.5">
+                                <select onchange="updateStopRule('${st.name}', 'pospieszny', 'type', this.value)" class="bg-swdr-bg border border-swdr-border text-white font-mono text-xs px-1.5 py-1">
+                                    <option value="PH" ${po.type === 'PH' ? 'selected' : ''}>PH</option>
+                                    <option value="-" ${po.type === '-' ? 'selected' : ''}>przelot</option>
+                                </select>
+                                <input type="number" min="0" max="60" value="${po.duration}" ${po.type === '-' ? 'disabled' : ''} onchange="updateStopRule('${st.name}', 'pospieszny', 'duration', this.value)" class="w-14 bg-swdr-bg border border-swdr-border text-white font-mono text-xs px-1.5 py-1 disabled:opacity-40">
+                            </div>
+                        </td>
+                        <td class="py-2 px-3">
+                            <div class="flex items-center gap-1.5">
+                                <select onchange="updateStopRule('${st.name}', 'towarowy', 'type', this.value)" class="bg-swdr-bg border border-swdr-border text-white font-mono text-xs px-1.5 py-1">
+                                    <option value="PH" ${to.type === 'PH' ? 'selected' : ''}>PH</option>
+                                    <option value="-" ${to.type === '-' ? 'selected' : ''}>przelot</option>
+                                </select>
+                                <input type="number" min="0" max="60" value="${to.duration}" ${to.type === '-' ? 'disabled' : ''} onchange="updateStopRule('${st.name}', 'towarowy', 'duration', this.value)" class="w-14 bg-swdr-bg border border-swdr-border text-white font-mono text-xs px-1.5 py-1 disabled:opacity-40">
+                            </div>
+                        </td>
+                    </tr>
+                `;
+            }).join('');
+        }
+
+        window.updateStopRule = function(stationName, serviceType, field, value) {
+            ensureStopRules();
+            const current = getStopRule(stationName, serviceType);
+            const next = { ...current };
+            if (field === 'type') {
+                next.type = value;
+                if (value === '-') next.duration = 0;
+                else if (next.duration === 0) next.duration = 2;
+            } else {
+                next.duration = Math.max(0, Number(value || 0));
+            }
+            appState.stopRules[stationName][serviceType] = next;
+            recalculateAllTrainsFromTracks();
+            saveState();
+            showToast(`Zaktualizowano regułę ${stationName} (${serviceType}).`, 'info');
+        };
+
+        function renderAdminUsers() {
+            const tbody = document.getElementById('admin-users-tbody');
+            if (!tbody) return;
+            tbody.innerHTML = (appState.users || []).map(u => {
+                const isSelf = currentUser && u.login === currentUser.login;
+                const isConfirm = pendingDeleteLogin === u.login;
+                const showPass = u.role === 'dyzurny' || u.role === 'maszynista';
+                return `
+                    <tr>
+                        <td class="py-2 px-3 font-mono text-white font-semibold">${u.login}</td>
+                        <td class="py-2 px-2 font-mono text-amber-300">${showPass ? (u.passwordHash || '') : '••••••'}</td>
+                        <td class="py-2 px-2 font-mono text-swdr-blue">${u.role}</td>
+                        <td class="py-2 px-2 font-mono text-slate-300">${u.station}</td>
+                        <td class="py-2 px-3 text-right">
+                            ${isSelf ? `<span class="text-[10px] font-mono text-swdr-muted">bieżące</span>` : isConfirm
+                                ? `<button type="button" onclick="confirmDeleteUser('${u.login}')" class="px-2 py-0.5 bg-swdr-red text-white text-[10px] font-semibold uppercase mr-1">Potwierdź</button><button type="button" onclick="cancelDeleteUser()" class="px-2 py-0.5 bg-swdr-surface text-slate-200 text-[10px] uppercase">Anuluj</button>`
+                                : `<button type="button" onclick="askDeleteUser('${u.login}')" class="text-swdr-red hover:underline text-[11px] font-semibold">Usuń</button>`}
+                        </td>
+                    </tr>
+                `;
+            }).join('');
+        }
+
+        function askDeleteUser(login) { pendingDeleteLogin = login; renderAdminUsers(); }
+        function cancelDeleteUser() { pendingDeleteLogin = null; renderAdminUsers(); }
+        function confirmDeleteUser(login) {
+            appState.users = (appState.users || []).filter(u => u.login !== login);
+            pendingDeleteLogin = null;
+            saveState();
+            showToast(`Usunięto konto ${login}.`, 'info');
+        }
+
+        function renderAdminTracks() {
+            const list = document.getElementById('admin-tracks-list');
+            if (!list) return;
+            const tracks = appState.tracks || [];
+            if (!tracks.length) {
+                list.innerHTML = `<div class="p-3 text-xs font-mono text-swdr-muted text-center">Brak zdefiniowanych szlaków.</div>`;
+                return;
+            }
+            list.innerHTML = tracks.map(t => `
+                <div class="px-3 py-2 flex items-center justify-between text-xs font-mono">
+                    <span class="text-slate-200">${t.from} ↔ ${t.to} <strong class="text-swdr-blue">(${t.duration} min)</strong></span>
+                    <button type="button" onclick="deleteTrack('${t.id}')" class="text-swdr-red hover:underline text-[11px] font-semibold">Usuń</button>
+                </div>
+            `).join('');
+        }
+
+        function renderAdminStations() {
+            const list = document.getElementById('admin-stations-list');
+            if (!list) return;
+            const stations = appState.stations || [];
+            if (!stations.length) {
+                list.innerHTML = `<div class="p-3 text-xs font-mono text-swdr-muted text-center">Brak zdefiniowanych posterunków.</div>`;
+                return;
+            }
+            list.innerHTML = stations.map(s => `
+                <div class="px-3 py-2 flex items-center justify-between text-xs font-mono">
+                    <span class="text-white">${s.name}</span>
+                    <button type="button" onclick="deleteStation('${s.name.replace(/'/g, "\\'")}')" class="text-swdr-red hover:underline text-[11px] font-semibold">Usuń</button>
+                </div>
+            `).join('');
+        }
+
+        window.deleteStation = function(stationName) {
+            appState.stations = (appState.stations || []).filter(s => s.name !== stationName);
+            appState.tracks = (appState.tracks || []).filter(t => t.from !== stationName && t.to !== stationName);
+            if (appState.stopRules && appState.stopRules[stationName]) delete appState.stopRules[stationName];
+            recalculateAllTrainsFromTracks();
+            saveState();
+            showToast(`Usunięto posterunek ${stationName}.`, 'info');
+        };
+
+        window.deleteTrack = function(trackId) {
+            appState.tracks = (appState.tracks || []).filter(t => t.id !== trackId);
+            recalculateAllTrainsFromTracks();
+            saveState();
+            showToast('Usunięto szlak.', 'info');
+        };
+
+        function toggleNewUserStationField() {
+            const role = document.getElementById('new-user-role')?.value;
+            const stSel = document.getElementById('new-user-station');
+            if (!stSel) return;
+            const needsStation = role === 'dyzurny';
+            stSel.disabled = !needsStation;
+            stSel.title = needsStation ? 'Przypisany posterunek dyżurnego' : 'Posterunek dotyczy tylko dyżurnego';
+        }
+        window.toggleNewUserStationField = toggleNewUserStationField;
+
+        function renderAdminPanel() {
+            renderAdminStations();
+            renderAdminTracks();
+            renderAdminUsers();
+            renderAdminStopRules();
+            toggleNewUserStationField();
+        }
+
+        function renderAllViews() {
+            populateStationSelects();
+            renderEdrTable();
+            renderMessages();
+            renderAllRjView();
+            renderMasRjView();
+            recalculateRoutePreview();
+            renderAdminPanel();
         }
 
         function logout() {
@@ -1012,641 +1260,188 @@
             document.getElementById('login-screen').classList.remove('hidden');
         }
 
-        function switchMainTab(tab) {
-            ['dyzurny', 'maszynista', 'admin'].forEach(t => {
-                const main = document.getElementById(`tab-${t}`);
-                if (main) main.classList.toggle('hidden', t !== tab);
-            });
-            renderRoleTabs(tab);
-            if (tab === 'dyzurny') renderDyzurny();
-            if (tab === 'maszynista') renderMaszynista();
-            if (tab === 'admin') renderAdmin();
-        }
-
-        function renderRoleTabs(activeTab) {
-            const nav = document.getElementById('role-tabs');
-            if (!nav || !currentUser) return;
-            const allowed = currentUser.role === 'admin'
-                ? ['dyzurny', 'maszynista', 'admin']
-                : [currentUser.role];
-            const labels = { dyzurny: 'Dyżurny Ruchu', maszynista: 'Maszynista', admin: 'Administrator' };
-            nav.innerHTML = allowed.map(role => {
-                const active = role === activeTab;
-                return `<button type="button" onclick="switchMainTab('${role}')" class="px-3 py-1.5 rounded text-xs font-semibold uppercase border ${active ? 'border-blue-500 bg-swdr-blue text-white' : 'border-swdr-border bg-swdr-bg text-slate-300 hover:text-white'}">${labels[role]}</button>`;
-            }).join('');
-        }
-
-        function switchDrSubtab(sub) {
-            currentDrSubtab = sub;
-            document.getElementById('dr-view-station').classList.toggle('hidden', sub !== 'station');
-            document.getElementById('dr-view-all').classList.toggle('hidden', sub !== 'all');
-            document.getElementById('dr-subtab-station').className = `px-3 py-1.5 rounded text-xs font-semibold uppercase border ${sub === 'station' ? 'border-blue-500 bg-swdr-blue text-white' : 'border-swdr-border bg-swdr-bg text-slate-300 hover:text-white'}`;
-            document.getElementById('dr-subtab-all').className = `px-3 py-1.5 rounded text-xs font-semibold uppercase border ${sub === 'all' ? 'border-blue-500 bg-swdr-blue text-white' : 'border-swdr-border bg-swdr-bg text-slate-300 hover:text-white'}`;
-            if (sub === 'station') renderEdrTable();
-            else renderAllRjView();
-        }
-
-        function changeDrStation(station) {
-            currentDrStation = station;
-            renderEdrTable();
-        }
-
-        function switchMasSubtab(sub) {
-            currentMasSubtab = sub;
-            document.getElementById('mas-view-builder').classList.toggle('hidden', sub !== 'builder');
-            document.getElementById('mas-view-rj').classList.toggle('hidden', sub !== 'rj');
-            document.getElementById('mas-subtab-builder').className = `px-3 py-1.5 rounded text-xs font-semibold uppercase border ${sub === 'builder' ? 'border-blue-500 bg-swdr-blue text-white' : 'border-swdr-border bg-swdr-bg text-slate-300 hover:text-white'}`;
-            document.getElementById('mas-subtab-rj').className = `px-3 py-1.5 rounded text-xs font-semibold uppercase border ${sub === 'rj' ? 'border-blue-500 bg-swdr-blue text-white' : 'border-swdr-border bg-swdr-bg text-slate-300 hover:text-white'}`;
-            if (sub === 'builder') recalculateRoutePreview();
-            else renderMasRjView();
-        }
-
-        function renderDyzurny() {
-            const sel = document.getElementById('dr-station-select');
-            const msgTarget = document.getElementById('msg-target-station');
-            if (!state.stations.includes(currentDrStation)) {
-                currentDrStation = state.stations[0] || '';
-            }
-            const opts = state.stations.map(s => `<option value="${s}" ${s === currentDrStation ? 'selected' : ''}>${s}</option>`).join('');
-            if (sel) sel.innerHTML = opts;
-            if (msgTarget) msgTarget.innerHTML = `<option value="WSZYSCY">Wszyscy</option>` + opts;
-            renderEdrTable();
-            renderMessages();
-        }
-
-        function renderEdrTable() {
-            const label = document.getElementById('dr-current-station-label');
-            const tbody = document.getElementById('edr-table-body');
-            if (label) label.textContent = currentDrStation || '—';
-            if (!tbody) return;
-            const rows = [];
-            state.trains.forEach(train => {
-                (train.stops || []).forEach((stop, idx) => {
-                    if (stop.station !== currentDrStation) return;
-                    rows.push({ train, stop, idx });
-                });
-            });
-            if (!rows.length) {
-                tbody.innerHTML = `<tr><td colspan="7" class="py-6 text-center text-swdr-muted font-mono">Brak pociągów na tym posterunku</td></tr>`;
-                return;
-            }
-            tbody.innerHTML = rows.map(({ train, stop, idx }) => `
-                <tr class="hover:bg-swdr-surface/40">
-                    <td class="py-2 px-3 font-mono">
-                        <button type="button" onclick="openTrainRjModal('${train.id}')" class="text-blue-400 hover:underline font-bold">${train.category ? train.category + ' ' : ''}${train.number}</button>
-                        <div class="text-[10px] text-swdr-muted">${train.name || ''}</div>
-                    </td>
-                    <td class="py-2 px-2 text-center font-mono">${stop.arrival || '—'}</td>
-                    <td class="py-2 px-2 text-center font-mono">${stop.stopType || 'PH'}</td>
-                    <td class="py-2 px-2 text-center font-mono">${stop.departure || '—'}</td>
-                    <td class="py-2 px-2 text-center font-mono">${stop.delay || 0}m</td>
-                    <td class="py-2 px-2 text-center font-mono">${stop.actualDeparture || '—'}</td>
-                    <td class="py-2 px-3 text-right">
-                        <button type="button" onclick="markActualDeparture('${train.id}', ${idx})" class="px-2.5 py-1 rounded bg-emerald-700 hover:bg-emerald-600 text-white font-mono text-[11px]">Odjazd</button>
-                    </td>
-                </tr>
-            `).join('');
-        }
-
-        function markActualDeparture(trainId, stopIdx) {
-            const train = state.trains.find(t => t.id === trainId);
-            if (!train || !train.stops[stopIdx]) return;
-            train.stops[stopIdx].actualDeparture = new Date().toTimeString().slice(0, 5);
-            saveState();
-            renderEdrTable();
-            showToast(`Odnotowano odjazd ${train.number}`, 'success');
-        }
-
-        function openTrainRjModal(trainId) {
-            const train = state.trains.find(t => t.id === trainId);
-            if (!train) return;
-            document.getElementById('modal-train-title').textContent = `${train.category || ''} ${train.number} ${train.name || ''}`.trim();
-            document.getElementById('modal-train-subtitle').textContent = `Typ: ${train.serviceType} • Autor: ${train.author || '—'}`;
-            const tbody = document.getElementById('modal-train-stops-body');
-            tbody.innerHTML = (train.stops || []).map((s, i) => `
-                <tr>
-                    <td class="py-2 px-2">${i + 1}</td>
-                    <td class="py-2 px-3 text-white">${s.station}</td>
-                    <td class="py-2 px-2 text-center">${s.arrival || '—'}</td>
-                    <td class="py-2 px-2 text-center">${s.stopType || 'PH'}</td>
-                    <td class="py-2 px-2 text-center">${s.departure || '—'}</td>
-                    <td class="py-2 px-2 text-center">${s.delay || 0}m</td>
-                    <td class="py-2 px-2 text-center">${s.actualDeparture || '—'}</td>
-                </tr>
-            `).join('');
-            document.getElementById('train-rj-modal').classList.remove('hidden');
-        }
-
-        function closeTrainRjModal() {
-            document.getElementById('train-rj-modal').classList.add('hidden');
-        }
-
-        function renderMessages() {
-            const list = document.getElementById('messages-list');
-            if (!list) return;
-            if (!state.messages.length) {
-                list.innerHTML = `<div class="text-xs font-mono text-swdr-muted text-center py-6">Brak telefonogramów</div>`;
-                return;
-            }
-            list.innerHTML = state.messages.slice(-50).map(m => `
-                <div class="p-2.5 rounded bg-swdr-panel border border-swdr-border text-xs">
-                    <div class="flex items-center justify-between font-mono text-[10px] text-swdr-muted">
-                        <span>${m.from} → ${m.to}${m.trainRef ? ' • poc. ' + m.trainRef : ''}</span>
-                        <span>${m.time}</span>
-                    </div>
-                    <div class="text-white mt-1">${m.text}</div>
-                </div>
-            `).join('');
-        }
-
-        function findShortestPath(start, end) {
-            if (!start || !end) return [];
-            if (start === end) return [start];
-            const adj = new Map();
-            state.stations.forEach(s => adj.set(s, []));
-            state.tracks.forEach(t => {
-                if (adj.has(t.from)) adj.get(t.from).push({ to: t.to, duration: Number(t.duration) || 10 });
-                if (adj.has(t.to)) adj.get(t.to).push({ to: t.from, duration: Number(t.duration) || 10 });
-            });
-            const dist = new Map();
-            const prev = new Map();
-            const queue = [...state.stations];
-            queue.forEach(s => dist.set(s, Infinity));
-            dist.set(start, 0);
-            while (queue.length) {
-                queue.sort((a, b) => dist.get(a) - dist.get(b));
-                const u = queue.shift();
-                if (dist.get(u) === Infinity) break;
-                if (u === end) break;
-                for (const edge of (adj.get(u) || [])) {
-                    const alt = dist.get(u) + edge.duration;
-                    if (alt < dist.get(edge.to)) {
-                        dist.set(edge.to, alt);
-                        prev.set(edge.to, u);
-                    }
-                }
-            }
-            const path = [];
-            let curr = end;
-            while (curr) {
-                path.unshift(curr);
-                if (curr === start) break;
-                curr = prev.get(curr);
-            }
-            return path[0] === start ? path : [];
-        }
-
-        function toMinutes(hhmm) {
-            const [h, m] = (hhmm || '00:00').split(':').map(Number);
-            return (h || 0) * 60 + (m || 0);
-        }
-
-        function fromMinutes(mins) {
-            const norm = ((mins % 1440) + 1440) % 1440;
-            const h = String(Math.floor(norm / 60)).padStart(2, '0');
-            const m = String(norm % 60).padStart(2, '0');
-            return `${h}:${m}`;
-        }
-
-        function buildRouteStops(start, end, startTime, serviceType) {
-            const path = findShortestPath(start, end);
-            if (!path.length) return [];
-            let cursor = toMinutes(startTime || '08:00');
-            return path.map((station, idx) => {
-                const isFirst = idx === 0;
-                const isLast = idx === path.length - 1;
-                let trackDuration = 0;
-                if (!isFirst) {
-                    const prev = path[idx - 1];
-                    const tr = state.tracks.find(t => (t.from === prev && t.to === station) || (t.from === station && t.to === prev));
-                    trackDuration = tr ? Number(tr.duration) || 10 : 10;
-                    cursor += trackDuration;
-                }
-                const arrival = isFirst ? null : fromMinutes(cursor);
-                const rule = (state.stopRules && state.stopRules[station] && state.stopRules[station][serviceType]) || 0;
-                const stopType = isFirst ? 'START' : (isLast ? 'KONIEC' : (rule > 0 ? 'PH' : 'przelot'));
-                if (!isFirst && !isLast && rule > 0) cursor += rule;
-                const departure = isLast ? null : fromMinutes(cursor);
-                return { station, trackDuration, arrival, stopType, departure, track: '1', delay: 0, actualDeparture: null };
-            });
-        }
-
-        function recalculateRoutePreview() {
-            const start = document.getElementById('route-start-select')?.value;
-            const end = document.getElementById('route-end-select')?.value;
-            const startTime = document.getElementById('train-start-time')?.value || '15:30';
-            const serviceType = document.getElementById('train-service-type')?.value || 'osobowy';
-            const tbody = document.getElementById('builder-table-body');
-            const totalEl = document.getElementById('builder-total-time');
-            const stops = buildRouteStops(start, end, startTime, serviceType);
-            if (totalEl) totalEl.textContent = `Stacje: ${stops.length}`;
-            if (!tbody) return;
-            if (!stops.length) {
-                tbody.innerHTML = `<tr><td colspan="8" class="py-6 text-center text-swdr-muted font-mono">Brak połączenia szlakowego między wybranymi posterunkami</td></tr>`;
-                return;
-            }
-            tbody.innerHTML = stops.map((s, i) => `
-                <tr>
-                    <td class="py-2 px-3 font-mono">${i + 1}</td>
-                    <td class="py-2 px-3 text-white font-mono">${s.station}</td>
-                    <td class="py-2 px-2 text-center font-mono">${s.trackDuration ? s.trackDuration + 'm' : '—'}</td>
-                    <td class="py-2 px-2 text-center font-mono">${s.arrival || '—'}</td>
-                    <td class="py-2 px-2 text-center font-mono">${s.stopType}</td>
-                    <td class="py-2 px-2 text-center font-mono">${s.departure || '—'}</td>
-                    <td class="py-2 px-2 text-center font-mono">${s.track}</td>
-                    <td class="py-2 px-3 text-right font-mono text-swdr-muted">—</td>
-                </tr>
-            `).join('');
-        }
-
-        function renderMaszynista() {
-            const startSel = document.getElementById('route-start-select');
-            const endSel = document.getElementById('route-end-select');
-            const opts = state.stations.map(s => `<option value="${s}">${s}</option>`).join('');
-            if (startSel) {
-                const prev = startSel.value;
-                startSel.innerHTML = opts;
-                if (prev && state.stations.includes(prev)) startSel.value = prev;
-            }
-            if (endSel) {
-                const prev = endSel.value;
-                endSel.innerHTML = opts;
-                if (prev && state.stations.includes(prev)) endSel.value = prev;
-                else if (state.stations.length > 1) endSel.selectedIndex = 1;
-            }
-            const catEl = document.getElementById('train-category');
-            if (catEl) catEl.value = '';
-            recalculateRoutePreview();
-            renderMasRjView();
-        }
-
-        function submitTrainToEDR() {
-            const number = document.getElementById('train-number')?.value.trim();
-            if (!number) {
-                showToast('Podaj numer pociągu.', 'error');
-                return;
-            }
-            const category = document.getElementById('train-category')?.value.trim() || '';
-            const serviceType = document.getElementById('train-service-type')?.value || 'osobowy';
-            const name = document.getElementById('train-name')?.value.trim() || '';
-            const startTime = document.getElementById('train-start-time')?.value || '15:30';
-            const start = document.getElementById('route-start-select')?.value;
-            const end = document.getElementById('route-end-select')?.value;
-            const stops = buildRouteStops(start, end, startTime, serviceType);
-            if (!stops.length) {
-                showToast('Brak trasy szlakowej między stacjami.', 'error');
-                return;
-            }
-            state.trains.push({
-                id: 'tr_' + Date.now(),
-                number,
-                category,
-                serviceType,
-                name,
-                author: currentUser ? currentUser.login : 'maszynista',
-                stops
-            });
-            saveState();
-            document.getElementById('train-number').value = '';
-            document.getElementById('train-name').value = '';
-            if (document.getElementById('train-category')) document.getElementById('train-category').value = '';
-            recalculateRoutePreview();
-            renderMasRjView();
-            showToast(`Wysłano pociąg ${number} do EDR.`, 'success');
-        }
-
-        function renderMasRjView() {
-            const container = document.getElementById('mas-rj-container');
-            const summary = document.getElementById('mas-rj-summary');
-            if (!container) return;
-            const q = (document.getElementById('mas-rj-search')?.value || '').toLowerCase();
-            const onlyMine = !!document.getElementById('mas-rj-only-mine')?.checked;
-            const filtered = state.trains.filter(t => {
-                if (onlyMine && currentUser && t.author !== currentUser.login) return false;
-                if (!q) return true;
-                return `${t.number} ${t.category} ${t.name} ${(t.stops || []).map(s => s.station).join(' ')}`.toLowerCase().includes(q);
-            });
-            if (summary) summary.textContent = `Rozkładów: ${filtered.length}`;
-            container.innerHTML = filtered.map(t => `
-                <div class="bg-swdr-panel border border-swdr-border p-3 rounded flex items-center justify-between gap-3">
-                    <div class="font-mono text-xs">
-                        <span class="text-white font-bold">${t.category ? t.category + ' ' : ''}${t.number}</span>
-                        <span class="text-swdr-muted ml-2">${t.stops[0]?.station || ''} → ${t.stops[t.stops.length - 1]?.station || ''}</span>
-                    </div>
-                    <button type="button" onclick="openTrainRjModal('${t.id}')" class="px-2.5 py-1 rounded bg-swdr-surface border border-swdr-border text-xs font-mono text-blue-400">Podgląd</button>
-                </div>
-            `).join('') || `<div class="text-xs font-mono text-swdr-muted">Brak rozkładów.</div>`;
-        }
-
-        function renderAllRjView() {
-            const container = document.getElementById('all-rj-container');
-            const summary = document.getElementById('all-rj-summary');
-            if (!container) return;
-            const q = (document.getElementById('all-rj-search')?.value || '').toLowerCase();
-            const filter = document.getElementById('all-rj-filter')?.value || 'all';
-            const filtered = state.trains.filter(t => {
-                if (filter === 'delayed' && !(t.stops || []).some(s => (s.delay || 0) > 0)) return false;
-                if (['osobowy', 'pospieszny', 'towarowy'].includes(filter) && t.serviceType !== filter) return false;
-                if (!q) return true;
-                return `${t.number} ${t.category} ${t.name} ${(t.stops || []).map(s => s.station).join(' ')}`.toLowerCase().includes(q);
-            });
-            if (summary) summary.textContent = `Pociągów: ${filtered.length}`;
-            container.innerHTML = filtered.map(t => `
-                <div class="bg-swdr-panel border border-swdr-border p-3 rounded flex items-center justify-between gap-3">
-                    <div class="font-mono text-xs">
-                        <span class="text-white font-bold">${t.category ? t.category + ' ' : ''}${t.number}</span>
-                        <span class="text-swdr-muted ml-2">${t.serviceType} • ${t.stops[0]?.station || ''} → ${t.stops[t.stops.length - 1]?.station || ''}</span>
-                    </div>
-                    <button type="button" onclick="openTrainRjModal('${t.id}')" class="px-2.5 py-1 rounded bg-swdr-surface border border-swdr-border text-xs font-mono text-blue-400">Szczegóły</button>
-                </div>
-            `).join('') || `<div class="text-xs font-mono text-swdr-muted">Brak pociągów.</div>`;
-        }
-
-        function toggleNewUserStationField() {
-            const role = document.getElementById('new-user-role')?.value;
-            const stationSel = document.getElementById('new-user-station');
-            if (stationSel) stationSel.disabled = role !== 'dyzurny';
-        }
-
-        function deleteUser(login) {
-            const normalized = (login || '').trim().toLowerCase();
-            if (!normalized || normalized === 'admin') {
-                showToast('Nie można usunąć konta admin.', 'error');
-                return;
-            }
-            const beforeCount = state.users.length;
-            state.users = state.users.filter(u => (u.login || '').trim().toLowerCase() !== normalized);
-            if (state.users.length === beforeCount) {
-                showToast('Nie znaleziono konta do usunięcia.', 'error');
-                return;
-            }
-            saveState();
-
-            const ntfyUrl = getNtfyTopicUrl();
-            if (ntfyUrl && !cloudDb) {
-                const now = Date.now();
-                lastSavedUpdatedAt = now;
-                lastAppliedUpdatedAt = now;
-                fetch(ntfyUrl, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'text/plain' },
-                    body: JSON.stringify({ updatedAt: now, payload: JSON.stringify(state) })
-                }).catch(() => {});
-            }
-
-            renderAdmin();
-            showToast(`Usunięto konto ${login}`, 'success');
-        }
-
-        function deleteStation(name) {
-            if (!name) return;
-            state.stations = state.stations.filter(s => s !== name);
-            delete state.stopRules[name];
-            saveState();
-            renderAdmin();
-            showToast(`Usunięto posterunek ${name}`, 'success');
-        }
-
-        function deleteTrack(trackId) {
-            if (!trackId) return;
-            state.tracks = state.tracks.filter(t => t.id !== trackId);
-            saveState();
-            renderAdmin();
-            showToast('Usunięto szlak', 'success');
-        }
-
-        function updateStopRule(station, serviceType, value) {
-            if (!station || !serviceType) return;
-            if (!state.stopRules[station]) {
-                state.stopRules[station] = { osobowy: 0, pospieszny: 0, towarowy: 0 };
-            }
-            state.stopRules[station][serviceType] = Math.max(0, Number(value) || 0);
-            saveState();
-        }
-
-        window.deleteUser = deleteUser;
-        window.deleteStation = deleteStation;
-        window.deleteTrack = deleteTrack;
-        window.updateStopRule = updateStopRule;
-
-        function renderAdmin() {
-            const stationsList = document.getElementById('admin-stations-list');
-            const fromSel = document.getElementById('track-from');
-            const toSel = document.getElementById('track-to');
-            const userStationSel = document.getElementById('new-user-station');
-            const opts = state.stations.map(s => `<option value="${s}">${s}</option>`).join('');
-            if (fromSel) fromSel.innerHTML = opts;
-            if (toSel) {
-                toSel.innerHTML = opts;
-                if (state.stations.length > 1) toSel.selectedIndex = 1;
-            }
-            if (userStationSel) userStationSel.innerHTML = opts;
-            toggleNewUserStationField();
-
-            if (stationsList) {
-                stationsList.innerHTML = state.stations.map(s => `
-                    <div class="px-3 py-2 flex items-center justify-between text-xs font-mono">
-                        <span>${s}</span>
-                        <button type="button" onclick="deleteStation('${s.replace(/'/g, "\\'")}')" class="text-red-400 hover:underline">Usuń</button>
-                    </div>
-                `).join('');
-            }
-
-            const tracksList = document.getElementById('admin-tracks-list');
-            if (tracksList) {
-                tracksList.innerHTML = state.tracks.map(t => `
-                    <div class="px-3 py-2 flex items-center justify-between text-xs font-mono">
-                        <span>${t.from} ↔ ${t.to} (${t.duration} min)</span>
-                        <button type="button" onclick="deleteTrack('${t.id}')" class="text-red-400 hover:underline">Usuń</button>
-                    </div>
-                `).join('');
-            }
-
-            const usersTbody = document.getElementById('admin-users-tbody');
-            if (usersTbody) {
-                usersTbody.innerHTML = state.users.map(u => `
-                    <tr>
-                        <td class="py-2 px-3 font-mono text-white">${u.login}</td>
-                        <td class="py-2 px-2 font-mono text-swdr-muted">${u.password}</td>
-                        <td class="py-2 px-2 font-mono">${u.role}</td>
-                        <td class="py-2 px-2 font-mono">${u.station || '—'}</td>
-                        <td class="py-2 px-3 text-right">
-                            ${u.login !== 'admin' ? `<button type="button" onclick="deleteUser('${encodeURIComponent(u.login)}')" class="text-red-400 hover:underline font-mono">Usuń</button>` : '—'}
-                        </td>
-                    </tr>
-                `).join('');
-            }
-
-            const rulesBody = document.getElementById('admin-stop-rules-body');
-            if (rulesBody) {
-                rulesBody.innerHTML = state.stations.map(s => {
-                    const r = state.stopRules[s] || { osobowy: 0, pospieszny: 0, towarowy: 0 };
-                    return `
-                        <tr>
-                            <td class="py-2 px-3 font-mono text-white">${s}</td>
-                            ${['osobowy', 'pospieszny', 'towarowy'].map(type => `
-                                <td class="py-2 px-3">
-                                    <input type="number" min="0" max="60" value="${r[type] || 0}" onchange="updateStopRule('${s.replace(/'/g, "\\'")}', '${type}', this.value)" class="w-20 bg-swdr-bg border border-swdr-border text-white font-mono text-xs px-2 py-1">
-                                </td>
-                            `).join('')}
-                        </tr>
-                    `;
-                }).join('');
-            }
-        }
-
-        document.getElementById('login-form')?.addEventListener('submit', async function(e) {
+        document.getElementById('login-form').addEventListener('submit', e => {
             e.preventDefault();
+            ensureDefaultUsers();
             const login = document.getElementById('login-username').value.trim();
-            const password = document.getElementById('login-password').value.trim();
-            const normalizedLogin = login.toLowerCase();
-
-            // Szybkie sprawdzenie lokalne + domyślne konta, żeby logowanie nigdy nie wisiało
-            let user = state.users.find(u => (u.login || '').trim().toLowerCase() === normalizedLogin && String(u.password || '').trim() === password);
-
-            // Jeśli nie znaleziono lokalnie, spróbuj pobrać najświeższy stan z ntfy.sh (z limitem czasu 2.5s)
-            const ntfyUrl = getNtfyTopicUrl();
-            if (!user && ntfyUrl && !cloudDb) {
-                try {
-                    const controller = new AbortController();
-                    const timer = setTimeout(() => controller.abort(), 2500);
-                    const res = await fetch(`${ntfyUrl}/json?poll=1&since=all&t=${Date.now()}`, {
-                        cache: 'no-store',
-                        signal: controller.signal
-                    });
-                    clearTimeout(timer);
-                    if (res.ok) {
-                        const rawText = await res.text();
-                        const lines = rawText.trim().split('\n').filter(Boolean);
-                        let latestEnvelope = null;
-                        for (const line of lines) {
-                            try {
-                                const evt = JSON.parse(line);
-                                if (evt && evt.event === 'message' && evt.message) {
-                                    const env = JSON.parse(evt.message);
-                                    if (env && env.payload && Number(env.updatedAt || 0) >= Number(latestEnvelope?.updatedAt || 0)) {
-                                        latestEnvelope = env;
-                                    }
-                                }
-                            } catch (_) {}
-                        }
-                        if (latestEnvelope?.payload) {
-                            applyCloudPayload(latestEnvelope.payload, Number(latestEnvelope.updatedAt || 0), true);
-                            setCloudStatus('Chmura: LIVE (ntfy.sh — bez 2SV)', 'green');
-                        }
-                    }
-                } catch (_) {}
-                user = state.users.find(u => (u.login || '').trim().toLowerCase() === normalizedLogin && String(u.password || '').trim() === password);
-            }
-
-            if (!user) {
-                const fallback = DEFAULT_DATA.users.find(u => u.login === normalizedLogin && u.password === password);
-                if (fallback) {
-                    user = structuredClone(fallback);
-                    if (!state.users.some(u => (u.login || '').trim().toLowerCase() === normalizedLogin)) {
-                        state.users.unshift(user);
-                        saveState();
-                    }
-                }
-            }
+            const password = document.getElementById('login-password').value;
+            const user = appState.users.find(u => u.login.toLowerCase() === login.toLowerCase() && u.passwordHash === password);
             if (!user) {
                 showToast('Nieprawidłowy login lub hasło.', 'error');
                 return;
             }
             currentUser = user;
+            currentDrStation = user.station || appState.stations[0]?.name || 'Bydgoszcz Główna';
             document.getElementById('login-screen').classList.add('hidden');
             document.getElementById('app-shell').classList.remove('hidden');
-            document.getElementById('session-info').textContent = `${user.login} • ${user.role}${user.station ? ' • ' + user.station : ''}`;
-            if (user.role === 'dyzurny' && user.station) {
-                currentDrStation = user.station;
-            }
-            switchMainTab(user.role === 'admin' ? 'admin' : user.role);
-            showToast(`Zalogowano jako ${user.login}`, 'success');
+            document.getElementById('session-info').textContent = `${user.login} • ${user.role.toUpperCase()} • ${currentDrStation}`;
+            renderRoleTabs();
+            switchTab(user.role === 'admin' ? 'admin' : user.role === 'dyzurny' ? 'dyzurny' : 'maszynista');
         });
 
-        document.getElementById('message-form')?.addEventListener('submit', function(e) {
+        document.getElementById('message-form').addEventListener('submit', e => {
             e.preventDefault();
-            const to = document.getElementById('msg-target-station').value;
+            const toStation = document.getElementById('msg-target-station').value;
             const trainRef = document.getElementById('msg-train-ref').value.trim();
             const text = document.getElementById('msg-text').value.trim();
-            if (!text) return;
-            state.messages.push({
-                from: currentUser ? (currentUser.station || currentUser.login) : 'DR',
-                to,
-                trainRef,
-                text,
-                time: new Date().toTimeString().slice(0, 5)
-            });
-            saveState();
-            document.getElementById('msg-text').value = '';
-            renderMessages();
-        });
-
-        document.getElementById('add-station-form')?.addEventListener('submit', function(e) {
-            e.preventDefault();
-            const name = document.getElementById('new-station-name').value.trim();
-            if (!name || state.stations.includes(name)) return;
-            state.stations.push(name);
-            state.stopRules[name] = { osobowy: 1, pospieszny: 1, towarowy: 0 };
-            saveState();
-            document.getElementById('new-station-name').value = '';
-            renderAdmin();
-            showToast(`Dodano posterunek ${name}`, 'success');
-        });
-
-        document.getElementById('add-track-form')?.addEventListener('submit', function(e) {
-            e.preventDefault();
-            const from = document.getElementById('track-from')?.value;
-            const to = document.getElementById('track-to')?.value;
-            const duration = Math.max(1, Number(document.getElementById('track-duration')?.value) || 10);
-            if (!from || !to || from === to) {
-                showToast('Wybierz dwa różne posterunki.', 'error');
+            if (!text || !toStation) return;
+            if (toStation === currentDrStation) {
+                showToast('Nie możesz wysłać telefonogramu do własnego posterunku.', 'warning');
                 return;
             }
-            state.tracks.push({ id: 't_' + Date.now(), from, to, duration });
+            const now = new Date();
+            const time = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+            appState.messages.push({ id: 'msg-' + Date.now(), fromStation: currentDrStation, toStation, trainRef, text, time });
+            document.getElementById('msg-text').value = '';
+            playTone('send');
             saveState();
-            renderAdmin();
-            showToast(`Dodano szlak ${from} ↔ ${to}`, 'success');
         });
 
-        document.getElementById('create-user-form')?.addEventListener('submit', async function(e) {
+        document.getElementById('add-station-form').addEventListener('submit', e => {
+            e.preventDefault();
+            const input = document.getElementById('new-station-name');
+            const name = input.value.trim();
+            if (!name) return;
+            if (!appState.stations.some(s => s.name.toLowerCase() === name.toLowerCase())) {
+                appState.stations.push({ name });
+                ensureStopRules();
+                input.value = '';
+                saveState();
+                showToast(`Dodano posterunek ${name}.`, 'success');
+            }
+        });
+
+        document.getElementById('add-track-form').addEventListener('submit', e => {
+            e.preventDefault();
+            const from = document.getElementById('track-from').value;
+            const to = document.getElementById('track-to').value;
+            const duration = Math.max(1, Number(document.getElementById('track-duration').value || 10));
+            if (from === to) {
+                showToast('Wybierz dwa różne posterunki.', 'warning');
+                return;
+            }
+            appState.tracks.push({ id: 'trk-' + Date.now(), from, to, duration });
+            recalculateAllTrainsFromTracks();
+            saveState();
+            showToast(`Dodano szlak ${from} ↔ ${to} (${duration} min).`, 'success');
+        });
+
+        document.getElementById('create-user-form').addEventListener('submit', e => {
             e.preventDefault();
             const login = document.getElementById('new-user-login').value.trim();
-            const password = document.getElementById('new-user-password').value.trim();
+            const passwordHash = document.getElementById('new-user-password').value;
             const role = document.getElementById('new-user-role').value;
-            const station = role === 'dyzurny' ? (document.getElementById('new-user-station').value || '') : '';
-            if (!login || !password) return;
-
-            const normalizedLogin = login.toLowerCase();
-            state.users = state.users.filter(u => (u.login || '').trim().toLowerCase() !== normalizedLogin);
-            state.users.push({ login, password, role, station });
-            saveState();
-
-            const ntfyUrl = getNtfyTopicUrl();
-            if (ntfyUrl && !cloudDb) {
-                const now = Date.now();
-                lastSavedUpdatedAt = now;
-                lastAppliedUpdatedAt = now;
-                try {
-                    await fetch(ntfyUrl, {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'text/plain' },
-                        body: JSON.stringify({ updatedAt: now, payload: JSON.stringify(state) })
-                    });
-                } catch (_) {}
+            const station = role === 'dyzurny' ? document.getElementById('new-user-station').value : '-';
+            if (!login || !passwordHash) return;
+            if (appState.users.some(u => u.login.toLowerCase() === login.toLowerCase())) {
+                showToast('Taki login już istnieje.', 'warning');
+                return;
             }
-
-            document.getElementById('new-user-login').value = '';
-            document.getElementById('new-user-password').value = '';
-            renderAdmin();
-            setCloudStatus('Chmura: LIVE (ntfy.sh — bez 2SV)', 'green');
-            showToast(`Utworzono konto ${login}`, 'success');
+            appState.users.push({ login, passwordHash, role, station });
+            e.target.reset();
+            toggleNewUserStationField();
+            saveState();
+            showToast(`Utworzono konto ${login} (${role}).`, 'success');
         });
 
-        updateClock();
-        setInterval(updateClock, 1000);
-        initLocalLiveSync();
-        initCloudSync();
+        window.addEventListener('storage', e => {
+            if (e.key === STORAGE_KEY) {
+                const prevLen = (appState.messages || []).length;
+                appState = loadState();
+                if ((appState.messages || []).length > prevLen) {
+                    const last = appState.messages[appState.messages.length - 1];
+                    if (last && last.toStation === currentDrStation) playTone('receive');
+                }
+                renderAllViews();
+            }
+        });
+
+        setInterval(() => {
+            const el = document.getElementById('clock-display');
+            if (el) el.textContent = new Date().toTimeString().slice(0, 8);
+        }, 1000);
+
+        // ===== SYNCHRONIZACJA FIREBASE =====
+        const firebaseConfig = {
+            apiKey: "AIzaSyAoCtFF36Cm90NDQAmvVfipRzS3q7S4-uI",
+            authDomain: "edr-rp.firebaseapp.com",
+            projectId: "edr-rp",
+            storageBucket: "edr-rp.firebasestorage.app",
+            messagingSenderId: "951922406692",
+            appId: "1:951922406692:web:0263f3913ba7fe01a86fb1"
+        };
+        let cloudWrite = null; // ustawiane dopiero po pobraniu danych z chmury
+        const loginBtn = document.querySelector('#login-form [type="submit"]');
+        const loginBtnText = loginBtn.textContent;
+
+        function pushCloud() {
+            if (!cloudWrite) return;
+            cloudWrite().catch(err => {
+                console.error(err);
+                showToast('Nie udało się zapisać w chmurze.', 'error');
+            });
+        }
+
+        function applyRemote(payload) {
+            const oldCount = (appState.messages || []).length;
+            localStorage.setItem(STORAGE_KEY, payload);
+            appState = loadState();
+            ensureStopRules();
+            if (!currentUser) { populateStationSelects(); return; }
+            currentUser = appState.users.find(u => u.login === currentUser.login) || null;
+            if (!currentUser) { logout(); return; }
+            // zachowaj to, co użytkownik właśnie wpisuje
+            const typed = [...document.querySelectorAll('#app-shell input[id], #app-shell select[id]')]
+                .filter(el => el.type !== 'checkbox' && (el.tagName === 'SELECT' || el.value !== el.defaultValue))
+                .map(el => [el.id, el.value]);
+            renderAllViews();
+            typed.forEach(([id, value]) => {
+                const el = document.getElementById(id);
+                if (el && (el.tagName !== 'SELECT' || [...el.options].some(o => o.value === value))) el.value = value;
+            });
+            const last = appState.messages[appState.messages.length - 1];
+            if (appState.messages.length > oldCount && last.toStation === currentDrStation) playTone('receive');
+        }
+
+        function cloudFailed(err) {
+            console.error(err);
+            cloudWrite = null;
+            loginBtn.disabled = false;
+            loginBtn.textContent = 'Zaloguj (BEZ SYNCHRONIZACJI)';
+            showToast('Brak połączenia z chmurą: ' + (err.code || err.message), 'error');
+        }
+
+        async function startCloud() {
+            loginBtn.disabled = true;
+            loginBtn.textContent = 'Łączenie z chmurą...';
+            try {
+                const base = 'https://www.gstatic.com/firebasejs/11.6.1/';
+                const [{ initializeApp }, { getAuth, signInAnonymously }, { getFirestore, doc, setDoc, onSnapshot }] = await Promise.all(
+                    ['firebase-app.js', 'firebase-auth.js', 'firebase-firestore.js'].map(f => import(base + f)));
+                const app = initializeApp(firebaseConfig);
+                await signInAnonymously(getAuth(app));
+                const ref = doc(getFirestore(app), 'artifacts', 'default-app-id', 'public', 'data', 'edr_state', 'shared');
+                const write = () => setDoc(ref, { updatedAt: Date.now(), payload: JSON.stringify(appState) });
+                onSnapshot(ref, snap => {
+                    if (snap.metadata.hasPendingWrites) return;
+                    if (snap.exists()) applyRemote(snap.data().payload);
+                    else if (snap.metadata.fromCache) return;
+                    cloudWrite = write;
+                    if (!snap.exists()) pushCloud();
+                    loginBtn.disabled = false;
+                    loginBtn.textContent = loginBtnText;
+                }, cloudFailed);
+            } catch (err) {
+                cloudFailed(err);
+            }
+        }
+
+        ensureDefaultUsers();
+        ensureStopRules();
+        updateSoundButton();
+        populateStationSelects();
+        recalculateRoutePreview();
+        startCloud();
     </script>
 </body>
 </html>
